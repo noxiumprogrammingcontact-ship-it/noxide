@@ -519,6 +519,20 @@ private slots:
         QVERIFY(!looksBinary(QByteArray("plain text")));
     }
 
+    void languageCompletionsKnowNoxmap() {
+        const QVariantList completions = noxiumCompletions(QVector<NoxiumSymbol>(), QStringLiteral("noxmap."));
+        QVERIFY(!completions.isEmpty());
+        bool sawGet = false;
+        bool sawSet = false;
+        for (const QVariant &item : completions) {
+            const QString label = item.toMap().value("label").toString();
+            if (label == "get") sawGet = true;
+            if (label == "set") sawSet = true;
+        }
+        QVERIFY(sawGet);
+        QVERIFY(sawSet);
+    }
+
     void languageCompletionsAreModuleAware() {
         const QVariantList completions = noxiumCompletions(QVector<NoxiumSymbol>(), QStringLiteral("io.show"));
         QVERIFY(!completions.isEmpty());

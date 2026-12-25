@@ -2,34 +2,43 @@
 
 Noxide is the official **Noxium-only** IDE (Qt6/QML).
 
-Noxide is built for `.nox` files and the Noxium toolchain (`noxium run/check/build/test/fmt/lsp`).
+It is built for `.nox` files and the Noxium toolchain (`noxium run/check/build/test/fmt/lsp`).
 
-## What it includes
-- Tabbed editor + split view + session restore
-- Project explorer (recursive, file ops, watcher)
-- Fuzzy navigation (files/commands/line/symbols)
-- Find/replace in file and across project (regex/case/whole-word, preview)
-- Noxium-aware editing: syntax highlighting, interpolation highlighting, completions, outline/breadcrumbs
-- LSP diagnostics integration (`noxium lsp`) + Problems panel
-- Action registry with editable keybindings
-- Run/check/build/test/manifest commands via `noxium`
+## Quick start
 
-## Build
+1. Install/build Noxium and make sure `noxium` is on `PATH`.
+2. Build Noxide:
+
 ```bash
 bin/build
+cmake --install build --prefix ~/.local
 ```
 
+3. Launch:
+
+```bash
+noxide path/to/file.nox
+```
+
+## Features
+
+- Noxium-only editor (`.nox` files)
+- Tabs, split view, session restore, autosave/recovery
+- Syntax highlighting + `{expr}` interpolation highlighting
+- LSP diagnostics, hover/definition/rename/formatting/symbols (via `noxium lsp`)
+- Problems panel, outline, breadcrumbs, fuzzy navigation
+- Integrated PTY terminal and Noxium task runner
+- Git commands (status/diff/log/stage/commit helpers)
+- Plugin manifest loader (`~/.config/noxide/plugins`)
+
 ## Test
+
 ```bash
 bin/test
 QT_QPA_PLATFORM=offscreen ./build/noxide_tests
 /usr/lib/qt6/bin/qmllint --unqualified disable src/Main.qml
 ```
 
-## Install (local)
-```bash
-cmake --install build --prefix ~/.local
-```
-
 ## Notes
-Noxide is Noxium-first and evolving. See `ROADMAP.md` for completed/remaining work.
+
+Noxide intentionally supports Noxium only.

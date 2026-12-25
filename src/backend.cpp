@@ -1,6 +1,7 @@
 #include "backend.h"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -137,6 +138,8 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     connect(m_explorer, &ProjectExplorer::rootChanged, this, &Backend::refreshProject);
     connect(m_explorer, &ProjectExplorer::fileRenamed, this, &Backend::handleFileRenamed);
     m_terminal = new TerminalSession(this);
+    m_plugins = new PluginManager(this);
+    m_plugins->loadAll();
     registerDefaultActions();
     refreshProject();
     appendUntitledDocument();
@@ -176,6 +179,9 @@ void Backend::registerDefaultActions() {
     m_actions.registerAction("git.status", tr("Git: Status"), tr("Git"), "");
     m_actions.registerAction("git.diff", tr("Git: Diff Current File"), tr("Git"), "");
     m_actions.registerAction("git.log", tr("Git: Log"), tr("Git"), "");
+    m_actions.registerAction("settings.keybindings", tr("Settings: Show Keybindings"), tr("Settings"), "");
+    m_actions.registerAction("help.about", tr("Help: About / Onboarding"), tr("Help"), "");
+    m_actions.registerAction("perf.bench", tr("Perf: Run Quick Benchmark"), tr("Perf"), "");
 }
 
 int Backend::appendUntitledDocument() {
@@ -1686,6 +1692,20 @@ void Backend::command(const QString &name) {
     else if (name == "git.status") { QString out; const auto items = gitStatus(); for (const QVariant &v: items){ auto m=v.toMap(); out += m.value("status").toString()+" "+m.value("path").toString()+"\n"; } setOutput(out.isEmpty()?tr("No git changes"):out); }
     else if (name == "git.diff") { setOutput(gitDiff(currentFile())); }
     else if (name == "git.log") { setOutput(gitLog()); }
+    else if (name == "settings.keybindings") {
+        QString out;
+        for (const QVariant &v : actionInfos()) { auto m=v.toMap(); out += m.value("key").toString() + " = " + m.value("shortcut").toString() + "  (" + m.value("label").toString() + ")\n"; }
+        setOutput(out);
+    }
+    else if (name == "help.about") {
+        setOutput(tr("Noxide 0.1.0 - the official Noxium IDE.\nOpen a .nox file, use Ctrl+P for files, Ctrl+Shift+P for commands, Ctrl+R to run, Ctrl+Shift+I to format, F12 for definition."));
+    }
+    else if (name == "perf.bench") {
+        QElapsedTimer t; t.start();
+        const auto files = projectFiles();
+        const qint64 ms = t.elapsed();
+        setOutput(tr("Perf: %1 project files indexed in %2 ms. Documents: %3. Large file mode: %4").arg(files.size()).arg(ms).arg(m_documents.size()).arg(m_largeFileMode ? "on" : "off"));
+    }
 }
 
 QVariantList Backend::actionInfos() const {

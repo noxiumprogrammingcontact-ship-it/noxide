@@ -5,6 +5,7 @@
 #include "lspclient.h"
 #include "projectexplorer.h"
 #include "terminal.h"
+#include "pluginmanager.h"
 
 #include <QHash>
 
@@ -58,6 +59,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool wordWrap READ wordWrap WRITE setWordWrap NOTIFY wordWrapChanged)
     Q_PROPERTY(bool largeFileMode READ largeFileMode NOTIFY largeFileModeChanged)
     Q_PROPERTY(ProjectExplorer *explorer READ explorer CONSTANT)
+    Q_PROPERTY(TerminalSession *terminal READ terminal CONSTANT)
+    Q_PROPERTY(PluginManager *plugins READ plugins CONSTANT)
 
 public:
     explicit Backend(QObject *parent = nullptr);
@@ -100,6 +103,7 @@ public:
     Q_INVOKABLE void setWordWrap(bool enabled);
     ProjectExplorer *explorer() { return m_explorer; }
     TerminalSession *terminal() const { return m_terminal; }
+    PluginManager *plugins() const { return m_plugins; }
 
     Q_INVOKABLE void openFile(const QString &path);
     Q_INVOKABLE void setEditorText(const QString &text);
@@ -295,6 +299,7 @@ private:
     QString m_lspHoverText;
     TerminalSession *m_terminal = nullptr;
     QHash<QString, QVariantList> m_breakpoints; // file -> list of line ints
+    PluginManager *m_plugins = nullptr;
     QProcess *m_process = nullptr;
     QVector<QPointer<QSyntaxHighlighter>> m_highlighters;
 };

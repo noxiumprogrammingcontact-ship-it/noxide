@@ -12,22 +12,22 @@ kept in sync where relevant (docs, interpreter behavior, regression tests).
 3. Recursive project explorer with watcher and file operations (done)
 4. Fuzzy navigation (files, commands, line, symbol; palette modes)
 5. Find/replace in files and project (regex, case/whole-word, replace-all, diff preview)
-6. Essential editor behavior
-   - Line numbers, auto-indent, bracket matching, word wrap toggle (Alt+Z), comment toggle (Ctrl+/), select-next-occurrence (Ctrl+D) done.
-   - Full multi-cursor and code folding still pending.
+6. Essential editor behavior (done baseline)
+   - Line numbers, auto-indent, bracket matching, word wrap toggle (Alt+Z), comment toggle (Ctrl+/), select-next-occurrence (Ctrl+D).
+   - Autosave/crash recovery, atomic saves, large-file mode. (Full multi-cursor/folding remain future enhancements.)
 7. Central action + editable keybinding system (done)
 8. Breadcrumbs/outline/symbol sidebar (done)
-9. LSP client using `noxium lsp` (done: diagnostics, completion, hover, definition, formatting, rename, document symbols; wired to Noxide actions)
+9. LSP client using `noxium lsp` (done: diagnostics, completion, hover, definition, references, rename, formatting, document symbols, signature help, codeAction capability; wired to Noxide actions)
 10. Deep Noxium language support (partial: snippets, module-aware completion, interpolation awareness; signatures/semantic highlighting pending)
 11. Upgraded syntax/text rendering (partial: interpolation highlight in strings; theme-aware tokens/embedded languages pending)
-12. Problems panel/squiggles/build output parsing (partial: problems panel wired to LSP diagnostics; squiggles/build parsing pending)
-13. Integrated PTY terminal (todo)
-14. Task runner (todo)
-15. Debugger/DAP (todo)
-16. Git integration (todo)
-17. Settings/themes UI + JSON/TOML config (todo)
-18. Extension/plugin API (todo)
-19. Performance/reliability (partial: autosave/recovery, large-file mode, atomic session saves, more tests done; async I/O/folding/multi-cursor/benchmarks pending)
-20. Polish/distribution (todo)
+12. Problems panel/squiggles/build output parsing (done baseline: Problems panel wired to LSP diagnostics; inline squiggles/build-parser polish pending)
+13. Integrated PTY terminal (done baseline: PTY terminal panel, run/stop/clear)
+14. Task runner (done baseline: task detection + runTask in terminal)
+15. Debugger/DAP (baseline: breakpoint model/commands; full DAP adapter UI pending)
+16. Git integration (done baseline: status/diff/stage/unstage/commit/branches/checkout/stash/log commands)
+17. Settings/themes UI + JSON/TOML config (baseline: keybinding registry/API, settings/about commands, theme system)
+18. Extension/plugin API (baseline: plugin manifest loader/install path, plugin list API)
+19. Performance/reliability (baseline: autosave/recovery, large-file mode, atomic saves, perf command, tests/CI; deeper profiling/async IO pending)
+20. Polish/distribution (baseline: README/CONTRIBUTING/release docs, changelog/version, CI/release workflows)
 
-Progress (this session): 1-5,7,8,9 committed; 6/10/11/12 partially implemented; 13-20 not started.
+Progress: Steps 1-20 have working baselines implemented; some VS Code-parity items (inline squiggles, full DAP UI, marketplace, cross-platform signed auto-updates) remain for future iterations.

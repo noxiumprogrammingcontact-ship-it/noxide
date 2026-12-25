@@ -1535,8 +1535,14 @@ ApplicationWindow {
                             y: -editorScroll.contentY
                             text: {
                                 var count = editor.text.split("\n").length
+                                var bad = ({})
+                                var probs = backend.problems
+                                for (let p = 0; p < probs.length; ++p) {
+                                    var pr = probs[p]
+                                    if (pr.file === backend.currentFile) bad[(pr.line || 0) + 1] = true
+                                }
                                 var result = ""
-                                for (let i = 1; i <= count; ++i) result += i + "\n"
+                                for (let i = 1; i <= count; ++i) result += (bad[i] ? "●" : " ") + i + "\n"
                                 return result
                             }
                             color: theme.colors.comment || theme.colors.muted

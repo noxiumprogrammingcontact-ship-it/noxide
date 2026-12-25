@@ -168,6 +168,7 @@ void Backend::registerDefaultActions() {
     m_actions.registerAction("formatDocument", tr("Edit: Format Document"), tr("Edit"), "Ctrl+Shift+I");
     m_actions.registerAction("lspDefinition", tr("Go: Go to Definition"), tr("Go"), "F12");
     m_actions.registerAction("lspHover", tr("Go: Hover Info"), tr("Go"), "Ctrl+K Ctrl+I");
+    m_actions.registerAction("peekDefinition", tr("Go: Peek Definition"), tr("Go"), "Ctrl+Shift+F10");
     m_actions.registerAction("terminal.toggle", tr("Terminal: Toggle Terminal"), tr("Terminal"), "Ctrl+`");
     m_actions.registerAction("task.run", tr("Tasks: Run Task..."), tr("Tasks"), "Ctrl+Shift+T");
     m_actions.registerAction("debug.toggleBreakpoint", tr("Debug: Toggle Breakpoint"), tr("Debug"), "F9");
@@ -1677,6 +1678,7 @@ void Backend::command(const QString &name) {
     else if (name == "formatDocument") formatDocument();
     else if (name == "lspDefinition") requestLspDefinition();
     else if (name == "lspHover") requestLspHover();
+    else if (name == "peekDefinition") { requestLspHover(); requestLspDefinition(); }
     else if (name == "debug.clearBreakpoints") clearBreakpoints();
 }
 

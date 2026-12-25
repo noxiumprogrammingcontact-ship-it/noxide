@@ -13,8 +13,8 @@ kept in sync where relevant (docs, interpreter behavior, regression tests).
 4. Fuzzy navigation (files, commands, line, symbol; palette modes)
 5. Find/replace in files and project (regex, case/whole-word, replace-all, diff preview)
 6. Essential editor behavior
-   - Line numbers, auto-indent, bracket matching, word wrap, comment toggle done.
-   - Folding and multi-cursor still pending.
+   - Line numbers, auto-indent, bracket matching, word wrap toggle (Alt+Z), comment toggle (Ctrl+/), select-next-occurrence (Ctrl+D) done.
+   - Full multi-cursor and code folding still pending.
 7. Central action + editable keybinding system (done)
 8. Breadcrumbs/outline/symbol sidebar (done)
 9. LSP client using `noxium lsp` (done: start/stop, didOpen/didChange, diagnostics)
@@ -27,7 +27,7 @@ kept in sync where relevant (docs, interpreter behavior, regression tests).
 16. Git integration (todo)
 17. Settings/themes UI + JSON/TOML config (todo)
 18. Extension/plugin API (todo)
-19. Performance/reliability (partial: more tests; async I/O/autosave/large-file/benchmarks pending)
+19. Performance/reliability (partial: autosave/recovery, large-file mode, atomic session saves, more tests done; async I/O/folding/multi-cursor/benchmarks pending)
 20. Polish/distribution (todo)
 
 Progress (this session): 1-5,7,8,9 committed; 6/10/11/12 partially implemented; 13-20 not started.

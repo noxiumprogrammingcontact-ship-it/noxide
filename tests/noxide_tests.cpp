@@ -719,6 +719,30 @@ private slots:
         backend.stopLsp();
     }
 
+    void wordWrapToggleAndRecovery() {
+        QTemporaryDir dir;
+        Backend backend;
+        backend.setStateDirectory(dir.filePath("state"));
+        QCOMPARE(backend.wordWrap(), false);
+        backend.setWordWrap(true);
+        QCOMPARE(backend.wordWrap(), true);
+
+        const QString file = dir.filePath("draft.nox");
+        QVERIFY(writeFile(file, "owner main\n"));
+        backend.openFile(file);
+        backend.setEditorText("owner main\nio.print(\"hi\")\n");
+        backend.autosaveRecovery();
+        QDir recovery(dir.filePath("state/recovery"));
+        QVERIFY(recovery.exists());
+        QVERIFY(!recovery.entryList(QStringList() << "*.json", QDir::Files).isEmpty());
+
+        Backend restored;
+        restored.setStateDirectory(dir.filePath("state"));
+        QVERIFY(restored.restoreRecovery());
+        QVERIFY(restored.documents().size() >= 1);
+        QVERIFY(restored.editorText().contains("io.print"));
+    }
+
     void problemsModelReflectsDiagnostics() {
         if (QStandardPaths::findExecutable("noxium").isEmpty())
             QSKIP("noxium executable not found");

@@ -51,6 +51,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool splitCanRedo READ splitCanRedo NOTIFY splitStateChanged)
     Q_PROPERTY(QString sessionPath READ sessionPath NOTIFY stateDirectoryChanged)
     Q_PROPERTY(QVariantList problems READ problems NOTIFY problemsChanged)
+    Q_PROPERTY(bool wordWrap READ wordWrap WRITE setWordWrap NOTIFY wordWrapChanged)
+    Q_PROPERTY(bool largeFileMode READ largeFileMode NOTIFY largeFileModeChanged)
     Q_PROPERTY(ProjectExplorer *explorer READ explorer CONSTANT)
 
 public:
@@ -89,6 +91,9 @@ public:
     bool splitCanRedo() const;
     QString sessionPath() const;
     QString stateDirectory() const { return m_stateDirectory; }
+    bool wordWrap() const { return m_wordWrap; }
+    bool largeFileMode() const { return m_largeFileMode; }
+    Q_INVOKABLE void setWordWrap(bool enabled);
     ProjectExplorer *explorer() { return m_explorer; }
 
     Q_INVOKABLE void openFile(const QString &path);
@@ -162,6 +167,8 @@ public:
     Q_INVOKABLE bool saveSession();
     Q_INVOKABLE bool restoreSession();
     Q_INVOKABLE void clearSession();
+    Q_INVOKABLE void autosaveRecovery();
+    Q_INVOKABLE bool restoreRecovery();
     void setStateDirectory(const QString &directory);
 
     // LSP
@@ -187,6 +194,8 @@ signals:
     void splitCursorStateChanged();
     void stateDirectoryChanged();
     void problemsChanged();
+    void wordWrapChanged();
+    void largeFileModeChanged();
 
 private:
     struct ViewState {
@@ -243,6 +252,8 @@ private:
     ActionRegistry m_actions;
     NoxiumLspClient *m_lsp = nullptr;
     QHash<QString, QVariantList> m_lspDiagnostics;
+    bool m_wordWrap = false;
+    bool m_largeFileMode = false;
     QProcess *m_process = nullptr;
     QVector<QPointer<QSyntaxHighlighter>> m_highlighters;
 };

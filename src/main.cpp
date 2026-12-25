@@ -35,11 +35,23 @@ int main(int argc, char *argv[]) {
     Theme theme;
     Backend backend;
 
+    bool restoredRecovery = false;
     if (argc > 1)
         backend.openFile(QString::fromLocal8Bit(argv[1]));
-    else if (!qEnvironmentVariableIsSet("NOXIDE_NO_RESTORE"))
-        backend.restoreSession();
-    QObject::connect(&app, &QCoreApplication::aboutToQuit, &backend, &Backend::saveSession);
+    else if (!qEnvironmentVariableIsSet("NOXIDE_NO_RESTORE")) {
+        restoredRecovery = backend.restoreRecovery();
+        if (!restoredRecovery)
+            backend.restoreSession();
+    }
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &backend, [&backend]() {
+        backend.saveSession();
+        backend.autosaveRecovery();
+    });
+
+    QTimer autosaveTimer;
+    autosaveTimer.setInterval(30000);
+    QObject::connect(&autosaveTimer, &QTimer::timeout, &backend, &Backend::autosaveRecovery);
+    autosaveTimer.start();
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);

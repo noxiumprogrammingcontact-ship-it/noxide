@@ -163,6 +163,7 @@ void Backend::registerDefaultActions() {
     m_actions.registerAction("goToSymbol", tr("Go: Go to Symbol in Editor..."), tr("Go"), "Ctrl+Shift+O");
     m_actions.registerAction("goToWorkspaceSymbol", tr("Go: Go to Symbol in Workspace..."), tr("Go"), "");
     m_actions.registerAction("edit.toggleComment", tr("Edit: Toggle Line Comment"), tr("Edit"), "Ctrl+/");
+    m_actions.registerAction("toggleWordWrap", tr("View: Toggle Word Wrap"), tr("View"), "Alt+Z");
 }
 
 int Backend::appendUntitledDocument() {
@@ -492,7 +493,13 @@ void Backend::openFile(const QString &path) {
         setOutput(tr("Could not open %1").arg(absolute));
         return;
     }
-    const QString text = QString::fromUtf8(file.readAll());
+    const QByteArray bytes = file.readAll();
+    const bool large = bytes.size() > 2 * 1024 * 1024;
+    if (large != m_largeFileMode) {
+        m_largeFileMode = large;
+        emit largeFileModeChanged();
+    }
+    const QString text = QString::fromUtf8(bytes);
     updateProjectRoot(absolute);
 
     const ViewState before = viewState();
@@ -552,6 +559,7 @@ void Backend::setEditorText(const QString &text) {
     if (document->setText(text))
         emitViewChanges(before);
     syncLspDocument();
+    autosaveRecovery();
 }
 
 void Backend::toggleLineComment() {
@@ -677,6 +685,7 @@ bool Backend::saveFileAs(const QString &path) {
         emit openFilesChanged();
     refreshProject();
     setOutput(tr("Saved %1").arg(absolute));
+    autosaveRecovery();
     return true;
 }
 
@@ -709,6 +718,7 @@ void Backend::closeDocument(int id) {
         emit splitCursorStateChanged();
     }
     emitViewChanges(before);
+    autosaveRecovery();
 }
 
 void Backend::moveDocument(int from, int to) {
@@ -1520,6 +1530,90 @@ void Backend::clearSession() {
     QFile::remove(sessionPath());
 }
 
+void Backend::autosaveRecovery() {
+    QDir dir(m_stateDirectory + "/recovery");
+    dir.mkpath(".");
+    QSet<QString> keep;
+    for (const Document &document : m_documents) {
+        const QString name = QString::number(document.id()) + ".json";
+        keep.insert(name);
+        if (!document.dirty() && !document.isUntitled()) {
+            QFile::remove(dir.filePath(name));
+            continue;
+        }
+        QJsonObject entry;
+        entry.insert("path", document.filePath());
+        entry.insert("untitledName", document.untitledName());
+        entry.insert("text", document.text());
+        entry.insert("savedText", document.savedText());
+        entry.insert("cursorPosition", document.cursorPosition());
+        entry.insert("selectionStart", document.selectionStart());
+        entry.insert("selectionEnd", document.selectionEnd());
+        entry.insert("scrollX", document.scrollX());
+        entry.insert("scrollY", document.scrollY());
+        QSaveFile file(dir.filePath(name));
+        if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            const QByteArray bytes = QJsonDocument(entry).toJson(QJsonDocument::Indented);
+            file.write(bytes);
+            file.commit();
+        }
+    }
+    const QFileInfoList files = dir.entryInfoList(QStringList() << "*.json", QDir::Files);
+    for (const QFileInfo &info : files) {
+        if (!keep.contains(info.fileName()))
+            QFile::remove(info.absoluteFilePath());
+    }
+}
+
+bool Backend::restoreRecovery() {
+    QDir dir(m_stateDirectory + "/recovery");
+    if (!dir.exists())
+        return false;
+    const QFileInfoList files = dir.entryInfoList(QStringList() << "*.json", QDir::Files);
+    bool restoredAny = false;
+    for (const QFileInfo &info : files) {
+        QFile file(info.absoluteFilePath());
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+            continue;
+        const QJsonDocument parsed = QJsonDocument::fromJson(file.readAll());
+        if (!parsed.isObject())
+            continue;
+        const QJsonObject entry = parsed.object();
+        const QString path = entry.value("path").toString();
+        const QString text = entry.value("text").toString();
+        const QString savedText = entry.value("savedText").toString();
+        QString untitledName = entry.value("untitledName").toString();
+        Document document(m_nextDocumentId++, path, untitledName, text);
+        document.restoreState(text, savedText,
+                              entry.value("cursorPosition").toInt(),
+                              entry.value("selectionStart").toInt(),
+                              entry.value("selectionEnd").toInt(),
+                              entry.value("scrollX").toDouble(),
+                              entry.value("scrollY").toDouble());
+        m_documents.append(document);
+        restoredAny = true;
+        file.remove();
+    }
+    if (restoredAny) {
+        if (m_documents.size() > 1 && m_documents.first().isUntitled() && isPristineBlank(m_documents.first())) {
+            m_documents.removeFirst();
+        }
+        if (m_currentIndex < 0 || m_currentIndex >= m_documents.size())
+            m_currentIndex = m_documents.size() - 1;
+        emit documentsChanged();
+        emit openFilesChanged();
+        emitViewChanges(viewState());
+    }
+    return restoredAny;
+}
+
+void Backend::setWordWrap(bool enabled) {
+    if (m_wordWrap == enabled)
+        return;
+    m_wordWrap = enabled;
+    emit wordWrapChanged();
+}
+
 void Backend::finishProcess(int exitCode, QProcess::ExitStatus status) {
     if (!m_process)
         return;
@@ -1571,6 +1665,7 @@ void Backend::command(const QString &name) {
     else if (name == "toggleSplit") toggleSplit();
     else if (name == "swapSplit") swapSplit();
     else if (name == "edit.toggleComment") toggleLineComment();
+    else if (name == "toggleWordWrap") setWordWrap(!m_wordWrap);
 }
 
 QVariantList Backend::actionInfos() const {
@@ -1659,6 +1754,8 @@ void Backend::handleLspDiagnostics(const QString &uri, const QVariantList &items
 void Backend::syncLspDocument() {
     if (!m_lsp || !m_lsp->isRunning())
         return;
+    if (m_largeFileMode)
+        return;
     Document *document = currentDocument();
     if (document && !document->isUntitled()) {
         m_lsp->didChange(document->filePath(), document->text());
@@ -1673,6 +1770,8 @@ void Backend::attachSyntaxHighlighter(QObject *document) {
     for (const auto &highlighter : m_highlighters)
         if (highlighter->document() == quickDocument->textDocument())
             return;
+    if (m_largeFileMode)
+        return;
     auto *highlighter = new NoxiumHighlighter(quickDocument->textDocument());
     highlighter->rehighlight();
     m_highlighters.append(highlighter);

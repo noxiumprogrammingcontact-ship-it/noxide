@@ -691,6 +691,31 @@ ApplicationWindow {
         return true
     }
 
+    function selectNextOccurrence() {
+        const range = editorSelection()
+        let needle = editor.selectedText
+        if (!needle || needle.length === 0) {
+            // select word under cursor
+            const text = editor.text || ""
+            let start = editor.cursorPosition
+            let end = start
+            while (start > 0 && /[A-Za-z0-9_]/.test(text.charAt(start - 1))) start--
+            while (end < text.length && /[A-Za-z0-9_]/.test(text.charAt(end))) end++
+            if (end <= start) return false
+            editor.select(start, end)
+            win.saveCursorState()
+            return true
+        }
+        const text = editor.text || ""
+        const from = Math.max(range.start, range.end)
+        let idx = text.indexOf(needle, from)
+        if (idx < 0) idx = text.indexOf(needle, 0)
+        if (idx < 0) return false
+        editor.select(idx, idx + needle.length)
+        win.saveCursorState()
+        return true
+    }
+
     function handleEditorKey(event) {
         // Undo/redo live in the document model rather than in TextArea's
         // QTextDocument, so handle them before TextArea eats the key itself.
@@ -708,6 +733,16 @@ ApplicationWindow {
             }
             if (event.key === Qt.Key_Slash) {
                 backend.toggleLineComment()
+                return true
+            }
+            if (event.key === Qt.Key_D) {
+                selectNextOccurrence()
+                return true
+            }
+        }
+        if ((event.modifiers & Qt.AltModifier) !== 0 && (event.modifiers & Qt.ControlModifier) === 0) {
+            if (event.key === Qt.Key_Z) {
+                backend.command("toggleWordWrap")
                 return true
             }
         }
@@ -1562,7 +1597,7 @@ ApplicationWindow {
                                 objectName: "editor"
                                 width: Math.max(editorScroll.width, contentWidth + leftPadding + rightPadding)
                                 height: Math.max(editorScroll.height, contentHeight + topPadding + bottomPadding)
-                                wrapMode: TextEdit.NoWrap
+                                wrapMode: backend.wordWrap ? TextEdit.WrapAnywhere : TextEdit.NoWrap
                                 topPadding: 12
                                 leftPadding: 12
                                 rightPadding: 12
@@ -1732,7 +1767,7 @@ ApplicationWindow {
                                         objectName: "splitEditor"
                                         width: Math.max(splitScroll.width, contentWidth + leftPadding + rightPadding)
                                         height: Math.max(splitScroll.height, contentHeight + topPadding + bottomPadding)
-                                        wrapMode: TextEdit.NoWrap
+                                        wrapMode: backend.wordWrap ? TextEdit.WrapAnywhere : TextEdit.NoWrap
                                         topPadding: 12
                                         leftPadding: 12
                                         rightPadding: 12

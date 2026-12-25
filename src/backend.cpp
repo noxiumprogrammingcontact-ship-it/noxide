@@ -544,6 +544,7 @@ void Backend::setEditorText(const QString &text) {
     const ViewState before = viewState();
     if (document->setText(text))
         emitViewChanges(before);
+    syncLspDocument();
 }
 
 void Backend::toggleLineComment() {
@@ -569,6 +570,7 @@ void Backend::toggleLineComment() {
     const ViewState before = viewState();
     if (document->setText(updated))
         emitViewChanges(before);
+    syncLspDocument();
 }
 
 void Backend::setCursorState(int cursorPosition, int selectionStart, int selectionEnd) {
@@ -1587,6 +1589,59 @@ QString Backend::actionKeybinding(const QString &id) const {
 
 bool Backend::handleActionKey(const QString &sequence) const {
     return m_actions.handleKey(sequence);
+}
+
+void Backend::startLsp() {
+    if (m_lsp)
+        return;
+    const QString command = QStandardPaths::findExecutable("noxium");
+    if (command.isEmpty()) {
+        setOutput(tr("noxium executable not found"));
+        return;
+    }
+    m_lsp = new NoxiumLspClient(command, QStringList() << QStringLiteral("lsp"), this);
+    connect(m_lsp, &NoxiumLspClient::diagnostics, this, &Backend::handleLspDiagnostics);
+    QString root = projectRoot();
+    if (root.isEmpty()) {
+        const Document *document = currentDocument();
+        if (document && !document->isUntitled())
+            root = QFileInfo(document->filePath()).absolutePath();
+    }
+    m_lsp->setRootUri(root);
+    m_lsp->start();
+    m_lsp->initialize(root);
+    for (Document &document : m_documents) {
+        if (!document.isUntitled())
+            m_lsp->didOpen(document.filePath(), document.text());
+    }
+}
+
+void Backend::stopLsp() {
+    if (m_lsp) {
+        m_lsp->shutdown();
+        m_lsp->deleteLater();
+        m_lsp = nullptr;
+    }
+}
+
+QVariantMap Backend::lspDiagnostics() const {
+    QVariantMap result;
+    for (auto it = m_lspDiagnostics.constBegin(); it != m_lspDiagnostics.constEnd(); ++it)
+        result.insert(it.key(), it.value());
+    return result;
+}
+
+void Backend::handleLspDiagnostics(const QString &uri, const QVariantList &items) {
+    m_lspDiagnostics[uri] = items;
+}
+
+void Backend::syncLspDocument() {
+    if (!m_lsp || !m_lsp->isRunning())
+        return;
+    Document *document = currentDocument();
+    if (document && !document->isUntitled()) {
+        m_lsp->didChange(document->filePath(), document->text());
+    }
 }
 
 void Backend::attachSyntaxHighlighter(QObject *document) {

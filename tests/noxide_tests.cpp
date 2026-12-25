@@ -1,4 +1,5 @@
 #include <QtTest>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -625,6 +626,38 @@ private slots:
         backend.setCursorState(12, 12, 12);
         QVERIFY(QMetaObject::invokeMethod(&backend, "toggleLineComment"));
         QCOMPARE(backend.editorText(), QString("var x = 1\nshow_line(\"hi\")\n"));
+    }
+
+    void backendStartsLspAndPublishesDiagnostics() {
+        if (QStandardPaths::findExecutable("noxium").isEmpty()) {
+            QSKIP("noxium executable not found");
+            return;
+        }
+        QTemporaryDir dir;
+        const QString root = dir.path();
+        QVERIFY(writeFile(root + "/nox.toml", "[package]\nname = \"lsp\"\n"));
+        const QString file = root + "/main.nox";
+        QVERIFY(writeFile(file, "owner main\nf \"main\" paras() {\n    var x = \n}\nmain()\n"));
+        Backend backend;
+        backend.openFile(file);
+        backend.startLsp();
+        bool found = false;
+        for (int i = 0; i < 50 && !found; ++i) {
+            QCoreApplication::processEvents();
+            QTest::qWait(10);
+            const QVariantMap diagnostics = backend.lspDiagnostics();
+            for (auto it = diagnostics.begin(); it != diagnostics.end(); ++it) {
+                if (it.key() == QFileInfo(file).absoluteFilePath()) {
+                    found = true;
+                    QVERIFY(it.value().toList().size() > 0);
+                    const QVariantMap diag = it.value().toList().first().toMap();
+                    QVERIFY(!diag.value("message").toString().isEmpty());
+                    QVERIFY(!diag.value("code").toString().isEmpty());
+                }
+            }
+        }
+        QVERIFY(found);
+        backend.stopLsp();
     }
 
     void actionRegistryCentralizesCommands() {

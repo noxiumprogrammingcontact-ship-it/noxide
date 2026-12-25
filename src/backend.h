@@ -2,7 +2,10 @@
 
 #include "actions.h"
 #include "document.h"
+#include "lspclient.h"
 #include "projectexplorer.h"
+
+#include <QHash>
 
 #include <QObject>
 #include <QPointer>
@@ -160,6 +163,11 @@ public:
     Q_INVOKABLE void clearSession();
     void setStateDirectory(const QString &directory);
 
+    // LSP
+    Q_INVOKABLE void startLsp();
+    Q_INVOKABLE void stopLsp();
+    Q_INVOKABLE QVariantMap lspDiagnostics() const;
+
 signals:
     void currentFileChanged();
     void editorTextChanged();
@@ -211,6 +219,8 @@ private:
     bool saveDocument(Document &document);
 
     void setOutput(const QString &text);
+    void handleLspDiagnostics(const QString &uri, const QVariantList &items);
+    void syncLspDocument();
     void registerDefaultActions();
     void updateProjectRoot(const QString &path);
     void handleFileRenamed(const QString &oldPath, const QString &newPath);
@@ -228,6 +238,8 @@ private:
     QString m_stateDirectory;
     ProjectExplorer *m_explorer = nullptr;
     ActionRegistry m_actions;
+    NoxiumLspClient *m_lsp = nullptr;
+    QHash<QString, QVariantList> m_lspDiagnostics;
     QProcess *m_process = nullptr;
     QVector<QPointer<QSyntaxHighlighter>> m_highlighters;
 };

@@ -1631,8 +1631,22 @@ QVariantMap Backend::lspDiagnostics() const {
     return result;
 }
 
+QVariantList Backend::problems() const {
+    QVariantList result;
+    for (auto it = m_lspDiagnostics.constBegin(); it != m_lspDiagnostics.constEnd(); ++it) {
+        const QVariantList items = it.value().toList();
+        for (const QVariant &item : items) {
+            QVariantMap map = item.toMap();
+            map.insert("file", it.key());
+            result.append(map);
+        }
+    }
+    return result;
+}
+
 void Backend::handleLspDiagnostics(const QString &uri, const QVariantList &items) {
     m_lspDiagnostics[uri] = items;
+    emit problemsChanged();
 }
 
 void Backend::syncLspDocument() {

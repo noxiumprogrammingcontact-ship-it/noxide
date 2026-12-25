@@ -705,6 +705,28 @@ private slots:
         backend.stopLsp();
     }
 
+    void problemsModelReflectsDiagnostics() {
+        if (QStandardPaths::findExecutable("noxium").isEmpty())
+            QSKIP("noxium executable not found");
+        QTemporaryDir dir;
+        const QString file = dir.filePath("bad.nox");
+        QVERIFY(writeFile(file, "owner main\nf \"main\" paras() {\n    var x = \n}\nmain()\n"));
+        Backend backend;
+        backend.openFile(file);
+        backend.startLsp();
+        bool found = false;
+        for (int i = 0; i < 50 && !found; ++i) {
+            QCoreApplication::processEvents();
+            QTest::qWait(10);
+            found = backend.problems().size() > 0;
+        }
+        QVERIFY(found);
+        const QVariantMap problem = backend.problems().first().toMap();
+        QVERIFY(problem.value("file").toString().contains("bad.nox"));
+        QVERIFY(!problem.value("message").toString().isEmpty());
+        backend.stopLsp();
+    }
+
     void actionRegistryCentralizesCommands() {
         Backend backend;
         const QVariantList infos = backend.actionInfos();

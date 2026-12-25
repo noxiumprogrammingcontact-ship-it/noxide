@@ -50,6 +50,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool splitCanUndo READ splitCanUndo NOTIFY splitStateChanged)
     Q_PROPERTY(bool splitCanRedo READ splitCanRedo NOTIFY splitStateChanged)
     Q_PROPERTY(QString sessionPath READ sessionPath NOTIFY stateDirectoryChanged)
+    Q_PROPERTY(QVariantList problems READ problems NOTIFY problemsChanged)
     Q_PROPERTY(ProjectExplorer *explorer READ explorer CONSTANT)
 
 public:
@@ -167,6 +168,7 @@ public:
     Q_INVOKABLE void startLsp();
     Q_INVOKABLE void stopLsp();
     Q_INVOKABLE QVariantMap lspDiagnostics() const;
+    Q_INVOKABLE QVariantList problems() const;
 
 signals:
     void currentFileChanged();
@@ -184,6 +186,7 @@ signals:
     void splitStateChanged();
     void splitCursorStateChanged();
     void stateDirectoryChanged();
+    void problemsChanged();
 
 private:
     struct ViewState {

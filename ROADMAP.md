@@ -13,23 +13,21 @@ kept in sync where relevant (docs, interpreter behavior, regression tests).
 4. Fuzzy navigation (files, commands, line, symbol; palette modes)
 5. Find/replace in files and project (regex, case/whole-word, replace-all, diff preview)
 6. Essential editor behavior
-   - Line numbers, auto-indent, bracket matching, word wrap (done),
-     comment toggle (done), folding and multi-cursor (in progress)
-7. Central action + editable keybinding system (done: `ActionRegistry`)
-8. Breadcrumbs/outline/symbol sidebar (todo)
-9. LSP client using `noxium lsp` (in progress)
-10. Deep Noxium language support (`noxium check`, snippets, module-aware completion, signatures, semantic highlighting)
-11. Upgraded syntax/text rendering (theme-aware tokens, embedded languages)
-12. Problems panel/squiggles/build output parsing
-13. Integrated PTY terminal
-14. Task runner
-15. Debugger/DAP
-16. Git integration
-17. Settings/themes UI + JSON/TOML config
-18. Extension/plugin API
-19. Performance/reliability (async I/O, large files, autosave/crash recovery, benchmarks, Qt tests)
-20. Polish/distribution (onboarding, docs, packaging, auto-update, crash reporting, CI releases, accessibility)
+   - Line numbers, auto-indent, bracket matching, word wrap, comment toggle done.
+   - Folding and multi-cursor still pending.
+7. Central action + editable keybinding system (done)
+8. Breadcrumbs/outline/symbol sidebar (done)
+9. LSP client using `noxium lsp` (done: start/stop, didOpen/didChange, diagnostics)
+10. Deep Noxium language support (partial: snippets, module-aware completion, interpolation awareness; signatures/semantic highlighting pending)
+11. Upgraded syntax/text rendering (partial: interpolation highlight in strings; theme-aware tokens/embedded languages pending)
+12. Problems panel/squiggles/build output parsing (partial: problems panel wired to LSP diagnostics; squiggles/build parsing pending)
+13. Integrated PTY terminal (todo)
+14. Task runner (todo)
+15. Debugger/DAP (todo)
+16. Git integration (todo)
+17. Settings/themes UI + JSON/TOML config (todo)
+18. Extension/plugin API (todo)
+19. Performance/reliability (partial: more tests; async I/O/autosave/large-file/benchmarks pending)
+20. Polish/distribution (todo)
 
-Progress: steps 1-5, 7 are committed. Step 6: line numbers, auto-indent, bracket
-matching, word wrap, comment toggle done; folding and multi-cursor pending.
-Step 9: LSP client files added, Backend integration pending.
+Progress (this session): 1-5,7,8,9 committed; 6/10/11/12 partially implemented; 13-20 not started.

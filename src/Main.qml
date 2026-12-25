@@ -52,6 +52,7 @@ ApplicationWindow {
     property var paletteResults: []
     property var outlineSymbols: []
     property string breadcrumb: ""
+    property string bottomPanel: "output"
 
     function showPalette(prefix) {
         paletteOpen = true
@@ -1811,8 +1812,26 @@ ApplicationWindow {
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: 10
-                    Label { text: qsTr("OUTPUT"); color: theme.accent; font.bold: true }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        Label {
+                            text: qsTr("OUTPUT")
+                            color: win.bottomPanel === "output" ? theme.accent : theme.foreground
+                            font.bold: true
+                            MouseArea { anchors.fill: parent; onClicked: win.bottomPanel = "output" }
+                        }
+                        Label {
+                            objectName: "problemsTab"
+                            text: qsTr("PROBLEMS (%1)").arg(backend.problems.length)
+                            color: win.bottomPanel === "problems" ? theme.accent : theme.foreground
+                            font.bold: true
+                            MouseArea { anchors.fill: parent; onClicked: win.bottomPanel = "problems" }
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
                     ScrollView {
+                        visible: win.bottomPanel === "output"
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         TextArea {
@@ -1822,6 +1841,38 @@ ApplicationWindow {
                             font.family: "monospace"
                             wrapMode: TextEdit.Wrap
                             background: Rectangle { color: "transparent" }
+                        }
+                    }
+                    ListView {
+                        id: problemsList
+                        objectName: "problemsList"
+                        visible: win.bottomPanel === "problems"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        model: backend.problems
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                        delegate: Rectangle {
+                            required property var modelData
+                            width: problemsList.width
+                            height: 22
+                            color: problemMouse.containsMouse ? theme.colors.selection : "transparent"
+                            Label {
+                                anchors.fill: parent
+                                anchors.leftMargin: 4
+                                verticalAlignment: Text.AlignVCenter
+                                text: (modelData.file || "") + ":" + ((modelData.line || 0) + 1) + ":" + ((modelData.column || 0) + 1) + "  " + (modelData.message || "")
+                                color: theme.foreground
+                                font.family: "monospace"
+                                font.pixelSize: 11
+                                elide: Text.ElideRight
+                            }
+                            MouseArea {
+                                id: problemMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: backend.gotoLocation(modelData.file || "", (modelData.line || 0) + 1, (modelData.column || 0) + 1)
+                            }
                         }
                     }
                 }

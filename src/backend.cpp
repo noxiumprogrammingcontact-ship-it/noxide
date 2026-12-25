@@ -1702,7 +1702,7 @@ void Backend::command(const QString &name) {
         setOutput(out);
     }
     else if (name == "help.about") {
-        setOutput(tr("Noxide 0.1.0 - the official Noxium IDE.\nOpen a .nox file, use Ctrl+P for files, Ctrl+Shift+P for commands, Ctrl+R to run, Ctrl+Shift+I to format, F12 for definition."));
+        setOutput(tr("Noxide 0.1.0 - the official Noxium-only IDE.\nOpen a .nox file, use Ctrl+P for files, Ctrl+Shift+P for commands, Ctrl+R to run, Ctrl+Shift+I to format, F12 for definition.\nOnly .nox files are supported."));
     }
     else if (name == "perf.bench") {
         QElapsedTimer t; t.start();
@@ -1873,11 +1873,25 @@ void Backend::requestLspHover() {
 }
 
 void Backend::formatDocument() {
-    if (!m_lsp || !m_lsp->isRunning()) startLsp();
-    if (!m_lsp) return;
     Document *doc = currentDocument();
-    if (!doc || doc->isUntitled()) return;
-    m_lsp->requestFormatting(doc->filePath());
+    if (!doc) return;
+    if (m_lsp && m_lsp->isRunning() && !doc->isUntitled()) {
+        m_lsp->requestFormatting(doc->filePath());
+        return;
+    }
+    // Fallback: run noxium fmt on saved file, then reload.
+    if (!doc->isUntitled()) {
+        saveFile();
+        QProcess proc;
+        proc.start("noxium", QStringList() << "fmt" << doc->filePath());
+        proc.waitForFinished(5000);
+        QFile f(doc->filePath());
+        if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            const QString text = QString::fromUtf8(f.readAll());
+            if (text != doc->text()) setEditorText(text);
+        }
+        setOutput(tr("Formatted %1").arg(doc->filePath()));
+    }
 }
 
 void Backend::renameSymbol(const QString &newName) {

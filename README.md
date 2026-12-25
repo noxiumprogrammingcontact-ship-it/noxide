@@ -1,6 +1,8 @@
 # Noxide
 
-Noxide is the official Noxium IDE (Qt6/QML).
+Noxide is the official **Noxium-only** IDE (Qt6/QML).
+
+Noxide is built for `.nox` files and the Noxium toolchain (`noxium run/check/build/test/fmt/lsp`).
 
 ## What it includes
 - Tabbed editor + split view + session restore

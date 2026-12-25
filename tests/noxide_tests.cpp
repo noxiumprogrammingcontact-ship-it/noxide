@@ -52,6 +52,121 @@ private slots:
         QVERIFY(backend.projectFiles().contains(root + "/nox.toml"));
     }
 
+    void projectExplorerBuildsTreeWithFiltersAndIgnores() {
+        QTemporaryDir dir;
+        const QString root = dir.path();
+        QVERIFY(QDir().mkpath(root + "/src/deep"));
+        QVERIFY(QDir().mkpath(root + "/node_modules/pkg"));
+        QVERIFY(QDir().mkpath(root + "/secret"));
+        QVERIFY(writeFile(root + "/nox.toml", "[package]\nname = \"tree\"\n"));
+        QVERIFY(writeFile(root + "/main.nox", "main()\n"));
+        QVERIFY(writeFile(root + "/src/app.nox", "app\n"));
+        QVERIFY(writeFile(root + "/src/deep/util.nox", "util\n"));
+        QVERIFY(writeFile(root + "/node_modules/pkg/index.js", "x\n"));
+        QVERIFY(writeFile(root + "/.hidden.nox", "hidden\n"));
+        QVERIFY(writeFile(root + "/ignored.log", "log\n"));
+        QVERIFY(writeFile(root + "/secret/private.nox", "secret\n"));
+        QVERIFY(writeFile(root + "/.gitignore", "*.log\n"));
+        QVERIFY(writeFile(root + "/.noxideignore", "secret/\n"));
+
+        Backend backend;
+        backend.openFile(root + "/main.nox");
+        QCOMPARE(backend.projectRoot(), QFileInfo(root).absoluteFilePath());
+        ProjectExplorer *explorer = backend.explorer();
+        QVERIFY(explorer);
+        QCOMPARE(explorer->root(), QFileInfo(root).absoluteFilePath());
+
+        auto entryNamed = [explorer](const QString &name) {
+            for (const QVariant &value : explorer->entries()) {
+                const QVariantMap map = value.toMap();
+                if (map.value("name").toString() == name)
+                    return map;
+            }
+            return QVariantMap();
+        };
+
+        QVERIFY(!entryNamed("main.nox").isEmpty());
+        QVERIFY(!entryNamed("nox.toml").isEmpty());
+        QVERIFY(!entryNamed("src").isEmpty());
+        QVERIFY(entryNamed("app.nox").isEmpty());
+        QVERIFY(entryNamed("node_modules").isEmpty());
+        QVERIFY(entryNamed("secret").isEmpty());
+        QVERIFY(entryNamed("ignored.log").isEmpty());
+        QVERIFY(entryNamed(".hidden.nox").isEmpty());
+        QVERIFY(explorer->isIgnored(root + "/ignored.log"));
+        QVERIFY(explorer->isIgnored(root + "/secret/private.nox"));
+        QVERIFY(!explorer->isIgnored(root + "/main.nox"));
+
+        explorer->toggleDirectory(root + "/src");
+        QVERIFY(!entryNamed("app.nox").isEmpty());
+        QVERIFY(!entryNamed("deep").isEmpty());
+        QVERIFY(entryNamed("util.nox").isEmpty());
+        explorer->toggleDirectory(root + "/src/deep");
+        QCOMPARE(entryNamed("util.nox").value("depth").toInt(), 2);
+        QCOMPARE(entryNamed("util.nox").value("relativePath").toString(), QString("src/deep/util.nox"));
+
+        explorer->setFilter("util");
+        QVERIFY(!entryNamed("util.nox").isEmpty());
+        QVERIFY(!entryNamed("src").isEmpty());
+        QVERIFY(entryNamed("main.nox").isEmpty());
+        QVERIFY(entryNamed("app.nox").isEmpty());
+        explorer->setFilter("");
+        QVERIFY(!entryNamed("main.nox").isEmpty());
+        QVERIFY(!entryNamed("app.nox").isEmpty());
+
+        explorer->setShowHidden(true);
+        QVERIFY(!entryNamed(".hidden.nox").isEmpty());
+    }
+
+    void projectExplorerCreatesRenamesDeletesAndWatches() {
+        QTemporaryDir dir;
+        const QString root = dir.path();
+        QVERIFY(writeFile(root + "/nox.toml", "[package]\nname = \"crud\"\n"));
+        QVERIFY(writeFile(root + "/main.nox", "main()\n"));
+        Backend backend;
+        backend.openFile(root + "/main.nox");
+        ProjectExplorer *explorer = backend.explorer();
+        QCOMPARE(explorer->root(), QFileInfo(root).absoluteFilePath());
+
+        QVERIFY(explorer->createFile("pkg/created.nox", "created\n"));
+        QVERIFY(QFileInfo::exists(root + "/pkg/created.nox"));
+        auto entryNamed = [explorer](const QString &name) {
+            for (const QVariant &value : explorer->entries()) {
+                const QVariantMap map = value.toMap();
+                if (map.value("name").toString() == name)
+                    return map;
+            }
+            return QVariantMap();
+        };
+        QVERIFY(!entryNamed("created.nox").isEmpty());
+        QVERIFY(!explorer->createFile("pkg/created.nox", "duplicate"));
+        QVERIFY(!explorer->createFile("../escape.nox", "bad"));
+        QVERIFY(explorer->createDirectory("empty/sub"));
+        QVERIFY(QFileInfo(root + "/empty/sub").isDir());
+        QVERIFY(!entryNamed("sub").isEmpty());
+
+        // Renaming an open file updates the open tab's path and title.
+        backend.openFile(root + "/pkg/created.nox");
+        const int docId = backend.currentDocumentId();
+        QVERIFY(explorer->renameEntry(root + "/pkg/created.nox", "renamed.nox"));
+        QVERIFY(!QFileInfo::exists(root + "/pkg/created.nox"));
+        QVERIFY(QFileInfo::exists(root + "/pkg/renamed.nox"));
+        QCOMPARE(backend.currentDocumentId(), docId);
+        QCOMPARE(backend.currentFile(), QFileInfo(root + "/pkg/renamed.nox").absoluteFilePath());
+        QCOMPARE(backend.currentDocumentTitle(), QString("renamed.nox"));
+        QVERIFY(!entryNamed("renamed.nox").isEmpty());
+        QVERIFY(entryNamed("created.nox").isEmpty());
+
+        QVERIFY(explorer->deleteEntry(root + "/pkg"));
+        QVERIFY(!QFileInfo::exists(root + "/pkg"));
+        QVERIFY(entryNamed("pkg").isEmpty());
+        QVERIFY(!explorer->deleteEntry(root + "/missing"));
+
+        // The file watcher notices files created outside Noxide.
+        QVERIFY(writeFile(root + "/external.nox", "external\n"));
+        QTRY_VERIFY_WITH_TIMEOUT(!entryNamed("external.nox").isEmpty(), 3000);
+    }
+
     void documentsKeepIndependentTextAndDirtyState() {
         QTemporaryDir dir;
         const QString a = dir.filePath("a.nox");

@@ -62,6 +62,10 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     m_stateDirectory = qEnvironmentVariable("NOXIDE_STATE_DIR");
     if (m_stateDirectory.isEmpty())
         m_stateDirectory = QDir::homePath() + "/.local/state/noxide";
+    m_explorer = new ProjectExplorer(this);
+    connect(m_explorer, &ProjectExplorer::entriesChanged, this, &Backend::refreshProject);
+    connect(m_explorer, &ProjectExplorer::rootChanged, this, &Backend::refreshProject);
+    connect(m_explorer, &ProjectExplorer::fileRenamed, this, &Backend::handleFileRenamed);
     refreshProject();
     appendUntitledDocument();
     m_currentIndex = 0;
@@ -340,8 +344,12 @@ void Backend::updateProjectRoot(const QString &path) {
 
 void Backend::refreshProject() {
     QDir root(m_projectRoot.isEmpty() ? QDir::currentPath() : m_projectRoot);
-    if (QFileInfo::exists(root.filePath("nox.toml")))
+    if (QFileInfo::exists(root.filePath("nox.toml")) && m_projectRoot != root.absolutePath()) {
         m_projectRoot = root.absolutePath();
+        emit projectRootChanged();
+    }
+    if (m_explorer && !root.absolutePath().isEmpty() && m_explorer->root() != root.absolutePath())
+        m_explorer->setRoot(root.absolutePath());
     QStringList files;
     const QStringList found = root.entryList({"*.nox", "nox.toml"}, QDir::Files, QDir::Name);
     for (const QString &file : found)
@@ -350,6 +358,30 @@ void Backend::refreshProject() {
         m_projectFiles = files;
         emit projectFilesChanged();
     }
+}
+
+void Backend::handleFileRenamed(const QString &oldPath, const QString &newPath) {
+    bool changed = false;
+    bool splitChangedDocument = false;
+    const ViewState before = viewState();
+    const QStringList oldOpen = openFiles();
+    for (Document &document : m_documents) {
+        if (document.isUntitled() || document.filePath() != oldPath)
+            continue;
+        document.setFilePath(newPath);
+        changed = true;
+        if (document.id() == m_splitDocumentId)
+            splitChangedDocument = true;
+    }
+    if (!changed)
+        return;
+    updateProjectRoot(newPath);
+    refreshProject();
+    emitViewChanges(before);
+    if (oldOpen != openFiles())
+        emit openFilesChanged();
+    if (splitChangedDocument)
+        emitSplitChanges();
 }
 
 void Backend::openFile(const QString &path) {

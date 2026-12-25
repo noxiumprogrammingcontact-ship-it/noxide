@@ -28,6 +28,13 @@ ApplicationWindow {
     property string dragTabTitle: ""
     property real dragGhostX: 0
     property real dragGhostY: 0
+    property string explorerSelectedPath: ""
+    property bool explorerPromptOpen: false
+    property string explorerPromptAction: ""
+    property string explorerPromptTitle: ""
+    property string explorerPromptText: ""
+    property string explorerPromptPath: ""
+    property bool deleteConfirmOpen: false
     property var paletteItems: [
         { key: "run", label: qsTr("Run current file") },
         { key: "check", label: qsTr("Check current file") },
@@ -166,6 +173,60 @@ ApplicationWindow {
             backend.moveDocumentById(dragTabId, target)
         dragTabId = -1
         dragTabIndex = -1
+    }
+
+    function openExplorerPrompt(action, title, defaultText, targetPath) {
+        explorerPromptAction = action
+        explorerPromptTitle = title
+        explorerPromptText = defaultText
+        explorerPromptPath = targetPath
+        explorerPromptOpen = true
+        explorerPromptField.text = defaultText
+        explorerPromptField.forceActiveFocus()
+        explorerPromptField.selectAll()
+    }
+
+    function submitExplorerPrompt() {
+        const value = explorerPromptField.text.trim()
+        if (value === "")
+            return
+        const root = backend.explorer.root
+        if (explorerPromptAction === "newFile") {
+            if (backend.explorer.createFile(value, "")) {
+                const path = root + "/" + value
+                explorerSelectedPath = path
+                backend.openFile(path)
+            }
+        } else if (explorerPromptAction === "newFolder") {
+            if (backend.explorer.createDirectory(value))
+                explorerSelectedPath = root + "/" + value
+        } else if (explorerPromptAction === "rename") {
+            if (backend.explorer.renameEntry(explorerPromptPath, value)) {
+                const target = value.indexOf("/") >= 0 ? root + "/" + value
+                    : explorerPromptPath.substring(0, explorerPromptPath.lastIndexOf("/") + 1) + value
+                explorerSelectedPath = target
+            }
+        }
+        explorerPromptOpen = false
+        editor.forceActiveFocus()
+    }
+
+    function deleteSelectedExplorerEntry() {
+        if (explorerSelectedPath === "")
+            return
+        if (backend.explorer.deleteEntry(explorerSelectedPath))
+            explorerSelectedPath = ""
+        deleteConfirmOpen = false
+    }
+
+    function explorerPrefillDirectory() {
+        if (explorerSelectedPath === "")
+            return ""
+        const info = backend.explorer.entries.find(function(entry) { return entry.path === explorerSelectedPath })
+        if (!info)
+            return ""
+        const relative = info.relativePath
+        return info.isDir ? relative + "/" : relative.substring(0, relative.lastIndexOf("/") + 1)
     }
 
     // Editing behavior ported from the original Noxide editor: pair opening
@@ -460,41 +521,129 @@ ApplicationWindow {
         }
 
         Rectangle {
-            Layout.preferredWidth: sidebarOpen ? 250 : 0
+            Layout.preferredWidth: sidebarOpen ? 270 : 0
             Layout.fillHeight: true
             visible: sidebarOpen
             clip: true
             color: Qt.darker(theme.background, 112)
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: 12
-                spacing: 10
-                Label { text: qsTr("EXPLORER"); color: theme.foreground; font.bold: true; font.pixelSize: 12 }
+                anchors.margins: 10
+                spacing: 8
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: qsTr("EXPLORER"); color: theme.foreground; font.bold: true; font.pixelSize: 12 }
+                    Item { Layout.fillWidth: true }
+                    ToolButton {
+                        text: "+"
+                        font.pixelSize: 16
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("New file")
+                        onClicked: openExplorerPrompt("newFile", qsTr("New file path"), explorerPrefillDirectory(), "")
+                    }
+                    ToolButton {
+                        text: "▱"
+                        font.pixelSize: 13
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("New folder")
+                        onClicked: openExplorerPrompt("newFolder", qsTr("New folder path"), explorerPrefillDirectory(), "")
+                    }
+                    ToolButton {
+                        text: "⟳"
+                        font.pixelSize: 13
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Refresh explorer")
+                        onClicked: backend.explorer.refresh()
+                    }
+                }
                 Label {
                     text: backend.projectRoot === "" ? qsTr("NO PROJECT") : backend.projectRoot.split("/").pop().toUpperCase()
                     color: theme.accent
                     elide: Text.ElideMiddle
                     Layout.fillWidth: true
+                    font.pixelSize: 12
                 }
-                ToolButton {
-                    text: qsTr("+ New Noxium file")
+                TextField {
+                    id: explorerFilter
                     Layout.fillWidth: true
-                    onClicked: backend.newFile()
+                    placeholderText: qsTr("Filter files…")
+                    font.pixelSize: 12
+                    text: backend.explorer.filter
+                    onTextEdited: backend.explorer.filter = text
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    ToolButton {
+                        text: qsTr("Rename")
+                        font.pixelSize: 11
+                        enabled: explorerSelectedPath !== ""
+                        onClicked: {
+                            const entry = backend.explorer.entries.find(function(item) { return item.path === explorerSelectedPath })
+                            if (entry)
+                                openExplorerPrompt("rename", qsTr("Rename or move (relative path)"), entry.relativePath, entry.path)
+                        }
+                    }
+                    ToolButton {
+                        text: qsTr("Delete")
+                        font.pixelSize: 11
+                        enabled: explorerSelectedPath !== ""
+                        onClicked: deleteConfirmOpen = true
+                    }
+                    Item { Layout.fillWidth: true }
                 }
                 ListView {
                     id: files
+                    objectName: "explorerFiles"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
-                    model: backend.projectFiles
-                    delegate: ItemDelegate {
+                    model: backend.explorer.entries
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                    delegate: Rectangle {
+                        id: explorerRow
+                        required property var modelData
                         width: files.width
-                        text: "  " + modelData.split("/").pop()
-                        highlighted: backend.currentFile === modelData
-                        onClicked: backend.openFile(modelData)
-                        ToolTip.visible: hovered
-                        ToolTip.text: modelData
+                        height: 24
+                        color: win.explorerSelectedPath === modelData.path
+                               ? theme.colors.selection
+                               : (explorerRowMouse.containsMouse ? Qt.lighter(theme.background, 135) : "transparent")
+                        Label {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 4 + modelData.depth * 13
+                            anchors.right: parent.right
+                            anchors.rightMargin: 4
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: (modelData.isDir ? (modelData.expanded ? "▾ " : "▸ ") : "  ") + modelData.name
+                            color: modelData.path === backend.currentFile || modelData.path === backend.splitFile
+                                   ? theme.accent : (modelData.isDir ? theme.foreground : theme.foreground)
+                            font.family: "monospace"
+                            font.pixelSize: 12
+                            font.bold: modelData.path === backend.currentFile
+                            elide: Text.ElideMiddle
+                        }
+                        ToolTip.visible: explorerRowMouse.containsMouse
+                        ToolTip.text: modelData.relativePath
+                        MouseArea {
+                            id: explorerRowMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onClicked: {
+                                win.explorerSelectedPath = modelData.path
+                                if (modelData.isDir)
+                                    backend.explorer.toggleDirectory(modelData.path)
+                                else
+                                    backend.openFile(modelData.path)
+                            }
+                        }
                     }
+                }
+                Label {
+                    visible: backend.explorer.entries.length === 0
+                    text: qsTr("No files match.")
+                    color: theme.foreground
+                    opacity: 0.5
+                    font.pixelSize: 11
                 }
             }
         }
@@ -980,6 +1129,70 @@ ApplicationWindow {
             text: win.dragTabTitle
             color: theme.accent
             elide: Text.ElideMiddle
+        }
+    }
+
+    Popup {
+        id: explorerPrompt
+        objectName: "explorerPrompt"
+        visible: explorerPromptOpen
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(460, win.width - 80)
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        padding: 14
+        background: Rectangle { color: theme.background; border.color: theme.accent; radius: theme.radius }
+        onClosed: explorerPromptOpen = false
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 10
+            Label { text: explorerPromptTitle; color: theme.accent; font.bold: true }
+            TextField {
+                id: explorerPromptField
+                Layout.fillWidth: true
+                placeholderText: qsTr("path relative to project root")
+                font.family: "monospace"
+                Keys.onReturnPressed: submitExplorerPrompt()
+                Keys.onEnterPressed: submitExplorerPrompt()
+                Keys.onEscapePressed: explorerPromptOpen = false
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Button { text: qsTr("Cancel"); onClicked: explorerPromptOpen = false }
+                Button { text: qsTr("OK"); highlighted: true; onClicked: submitExplorerPrompt() }
+            }
+        }
+    }
+
+    Popup {
+        id: deleteConfirm
+        visible: deleteConfirmOpen
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(420, win.width - 80)
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        padding: 16
+        background: Rectangle { color: theme.background; border.color: theme.colors.red; radius: theme.radius }
+        onClosed: deleteConfirmOpen = false
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 12
+            Label { text: qsTr("Delete this file or folder?"); color: theme.foreground; font.bold: true }
+            Label {
+                text: explorerSelectedPath.split("/").pop()
+                color: theme.foreground
+                opacity: 0.7
+                font.family: "monospace"
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Button { text: qsTr("Cancel"); onClicked: deleteConfirmOpen = false }
+                Button { text: qsTr("Delete"); onClicked: deleteSelectedExplorerEntry() }
+            }
         }
     }
 

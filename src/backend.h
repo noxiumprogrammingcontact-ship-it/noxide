@@ -1,6 +1,7 @@
 #pragma once
 
 #include "document.h"
+#include "projectexplorer.h"
 
 #include <QObject>
 #include <QPointer>
@@ -45,6 +46,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool splitCanUndo READ splitCanUndo NOTIFY splitStateChanged)
     Q_PROPERTY(bool splitCanRedo READ splitCanRedo NOTIFY splitStateChanged)
     Q_PROPERTY(QString sessionPath READ sessionPath NOTIFY stateDirectoryChanged)
+    Q_PROPERTY(ProjectExplorer *explorer READ explorer CONSTANT)
 
 public:
     explicit Backend(QObject *parent = nullptr);
@@ -82,6 +84,7 @@ public:
     bool splitCanRedo() const;
     QString sessionPath() const;
     QString stateDirectory() const { return m_stateDirectory; }
+    ProjectExplorer *explorer() { return m_explorer; }
 
     Q_INVOKABLE void openFile(const QString &path);
     Q_INVOKABLE void setEditorText(const QString &text);
@@ -176,6 +179,7 @@ private:
 
     void setOutput(const QString &text);
     void updateProjectRoot(const QString &path);
+    void handleFileRenamed(const QString &oldPath, const QString &newPath);
     void finishProcess(int exitCode, QProcess::ExitStatus status);
 
     QVector<Document> m_documents;
@@ -188,6 +192,7 @@ private:
     QString m_output;
     QString m_projectRoot;
     QString m_stateDirectory;
+    ProjectExplorer *m_explorer = nullptr;
     QProcess *m_process = nullptr;
     QVector<QPointer<QSyntaxHighlighter>> m_highlighters;
 };

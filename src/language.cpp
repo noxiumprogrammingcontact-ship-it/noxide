@@ -39,6 +39,25 @@ QStringList noxiumBuiltins() {
         "http_server http_start http_stop http_get http_post http_put http_delete http_json http_status safe_hash constant_time_equal safe_path change_to can_change_to type_of");
 }
 
+static QStringList moduleMembers(const QString &module) {
+    if (module == "io") return splitList("show_line show_text read_line read_text_file write_text_file append_text_file file_exists format_text printf print println show say ask");
+    if (module == "text") return splitList("length_of_text join_text split_text trim_text find_text replace_text make_uppercase make_lowercase text_contains");
+    if (module == "math") return splitList("square_root_of power_of absolute_value round_down round_up smallest_of largest_of");
+    if (module == "memory" || module == "convert") return splitList("to_whole_number to_number to_text number_to_text text_to_number random_number random_up_to");
+    if (module == "time") return splitList("current_time_text current_timestamp sleep_for_milliseconds");
+    if (module == "data") return splitList("length_of append_to_list keys_of values_of has_key contains_item range_from_to make_json read_json text_to_json");
+    if (module == "types") return splitList("change_to can_change_to type_of");
+    if (module == "characters") return splitList("is_letter is_digit is_space is_uppercase_letter is_lowercase_letter");
+    if (module == "net") return splitList("http_server http_start http_stop http_get http_post http_put http_delete http_json http_status");
+    if (module == "microservices" || module == "services") return splitList("microservice service_route service_start service_info service_health");
+    if (module == "quantum") return splitList("quantum_workers quantum_range");
+    if (module == "vault") return splitList("vault_set vault_get");
+    if (module == "pulse") return splitList("pulse_log pulse_metric");
+    if (module == "sentinel") return splitList("safe_hash constant_time_equal safe_path");
+    if (module == "nexus" || module == "forge" || module == "cosmos" || module == "vision" || module == "neural" || module == "genesis") return QStringList();
+    return QStringList();
+}
+
 QStringList noxiumTypes() {
     return splitList("int str string text bool boolean float number list array map object dict any nil none true false yes no True False None");
 }
@@ -160,6 +179,26 @@ QVector<NoxiumSymbol> analyzeNoxium(const QString &text) {
 }
 
 QVariantList noxiumCompletions(const QVector<NoxiumSymbol> &symbols, const QString &prefix) {
+    // Module-aware: "io.sh" -> suggest io module members matching "sh".
+    const int dot = prefix.lastIndexOf(QLatin1Char('.'));
+    if (dot > 0) {
+        const QString mod = prefix.left(dot).trimmed();
+        const QString memberPrefix = prefix.mid(dot + 1).toLower();
+        const QStringList members = moduleMembers(mod);
+        QVariantList result;
+        for (const QString &member : members) {
+            if (!memberPrefix.isEmpty() && !member.toLower().startsWith(memberPrefix))
+                continue;
+            QVariantMap item;
+            item.insert("label", member);
+            item.insert("kind", "function");
+            item.insert("detail", QStringLiteral("Noxium %1 member").arg(mod));
+            item.insert("insertText", member);
+            result.append(item);
+        }
+        if (!result.isEmpty())
+            return result;
+    }
     struct Candidate {
         QString label;
         QString kind;

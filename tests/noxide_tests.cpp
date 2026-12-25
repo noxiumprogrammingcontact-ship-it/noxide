@@ -519,6 +519,18 @@ private slots:
         QVERIFY(!looksBinary(QByteArray("plain text")));
     }
 
+    void languageCompletionsAreModuleAware() {
+        const QVariantList completions = noxiumCompletions(QVector<NoxiumSymbol>(), QStringLiteral("io.show"));
+        QVERIFY(!completions.isEmpty());
+        bool saw = false;
+        for (const QVariant &item : completions) {
+            const QVariantMap map = item.toMap();
+            if (map.value("label").toString() == "show_line")
+                saw = true;
+        }
+        QVERIFY(saw);
+    }
+
     void languageCompletionsIncludeStringInterpolation() {
         const QVariantList completions = noxiumCompletions(QVector<NoxiumSymbol>(), QString());
         bool found = false;

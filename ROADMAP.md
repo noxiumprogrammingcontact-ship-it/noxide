@@ -17,7 +17,7 @@ kept in sync where relevant (docs, interpreter behavior, regression tests).
    - Full multi-cursor and code folding still pending.
 7. Central action + editable keybinding system (done)
 8. Breadcrumbs/outline/symbol sidebar (done)
-9. LSP client using `noxium lsp` (done: start/stop, didOpen/didChange, diagnostics)
+9. LSP client using `noxium lsp` (done: diagnostics, completion, hover, definition, formatting, rename, document symbols; wired to Noxide actions)
 10. Deep Noxium language support (partial: snippets, module-aware completion, interpolation awareness; signatures/semantic highlighting pending)
 11. Upgraded syntax/text rendering (partial: interpolation highlight in strings; theme-aware tokens/embedded languages pending)
 12. Problems panel/squiggles/build output parsing (partial: problems panel wired to LSP diagnostics; squiggles/build parsing pending)

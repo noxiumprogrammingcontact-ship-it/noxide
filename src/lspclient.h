@@ -28,12 +28,24 @@ public:
     void didOpen(const QString &uri, const QString &text);
     void didChange(const QString &uri, const QString &text);
     void didClose(const QString &uri);
+    void requestCompletion(const QString &uri, int line, int character);
+    void requestHover(const QString &uri, int line, int character);
+    void requestDefinition(const QString &uri, int line, int character);
+    void requestFormatting(const QString &uri);
+    void requestRename(const QString &uri, int line, int character, const QString &newName);
+    void requestDocumentSymbols(const QString &uri);
     void shutdown();
     bool isRunning() const;
     void setRootUri(const QString &rootUri);
 
 signals:
     void diagnostics(const QString &uri, const QVariantList &items);
+    void completionReady(const QVariantList &items);
+    void hoverReady(const QString &text);
+    void definitionReady(const QString &uri, int line, int character);
+    void formattingReady(const QVariantList &edits);
+    void renameReady(const QVariantMap &edit);
+    void documentSymbolsReady(const QVariantList &items);
 
 private:
     void handleProcessOutput();
@@ -51,4 +63,5 @@ private:
     bool m_initialized = false;
     bool m_stopped = false;
     QString m_rootUri;
+    QHash<int, QString> m_pendingRequests;
 };

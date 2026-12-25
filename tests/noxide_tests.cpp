@@ -719,6 +719,29 @@ private slots:
         backend.stopLsp();
     }
 
+    void lspFormatDocumentWorks() {
+        if (QStandardPaths::findExecutable("noxium").isEmpty())
+            QSKIP("noxium executable not found");
+        QTemporaryDir dir;
+        const QString file = dir.filePath("fmt.nox");
+        QVERIFY(writeFile(file, "owner main   \n\nf\"main\" paras() {   \n    io.print(\"hi\")   \n}\nmain()   \n"));
+        Backend backend;
+        backend.openFile(file);
+        backend.startLsp();
+        // wait for lsp ready
+        QTest::qWait(200);
+        backend.formatDocument();
+        bool formatted = false;
+        for (int i = 0; i < 50 && !formatted; ++i) {
+            QCoreApplication::processEvents();
+            QTest::qWait(20);
+            formatted = !backend.editorText().contains("   \n");
+        }
+        backend.stopLsp();
+        QVERIFY(formatted);
+        QVERIFY(backend.editorText().endsWith("\n"));
+    }
+
     void wordWrapToggleAndRecovery() {
         QTemporaryDir dir;
         Backend backend;

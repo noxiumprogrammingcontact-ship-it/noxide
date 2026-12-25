@@ -164,6 +164,9 @@ void Backend::registerDefaultActions() {
     m_actions.registerAction("goToWorkspaceSymbol", tr("Go: Go to Symbol in Workspace..."), tr("Go"), "");
     m_actions.registerAction("edit.toggleComment", tr("Edit: Toggle Line Comment"), tr("Edit"), "Ctrl+/");
     m_actions.registerAction("toggleWordWrap", tr("View: Toggle Word Wrap"), tr("View"), "Alt+Z");
+    m_actions.registerAction("formatDocument", tr("Edit: Format Document"), tr("Edit"), "Ctrl+Shift+I");
+    m_actions.registerAction("lspDefinition", tr("Go: Go to Definition"), tr("Go"), "F12");
+    m_actions.registerAction("lspHover", tr("Go: Hover Info"), tr("Go"), "Ctrl+K Ctrl+I");
 }
 
 int Backend::appendUntitledDocument() {
@@ -1666,6 +1669,9 @@ void Backend::command(const QString &name) {
     else if (name == "swapSplit") swapSplit();
     else if (name == "edit.toggleComment") toggleLineComment();
     else if (name == "toggleWordWrap") setWordWrap(!m_wordWrap);
+    else if (name == "formatDocument") formatDocument();
+    else if (name == "lspDefinition") requestLspDefinition();
+    else if (name == "lspHover") requestLspHover();
 }
 
 QVariantList Backend::actionInfos() const {
@@ -1703,6 +1709,54 @@ void Backend::startLsp() {
     }
     m_lsp = new NoxiumLspClient(command, QStringList() << QStringLiteral("lsp"), this);
     connect(m_lsp, &NoxiumLspClient::diagnostics, this, &Backend::handleLspDiagnostics);
+    connect(m_lsp, &NoxiumLspClient::completionReady, this, [this](const QVariantList &items) {
+        m_lspCompletions = items; emit lspCompletionsChanged();
+    });
+    connect(m_lsp, &NoxiumLspClient::hoverReady, this, [this](const QString &text) {
+        m_lspHoverText = text; emit lspHoverChanged();
+    });
+    connect(m_lsp, &NoxiumLspClient::definitionReady, this, [this](const QString &uri, int line, int character) {
+        if (uri.isEmpty()) return;
+        openFile(uri);
+        gotoLine(line + 1, character + 1);
+        emit definitionFound(uri, line + 1, character + 1);
+    });
+    connect(m_lsp, &NoxiumLspClient::formattingReady, this, [this](const QVariantList &edits) {
+        if (edits.isEmpty()) return;
+        const QVariantMap edit = edits.first().toMap();
+        const QString newText = edit.value("newText").toString();
+        if (!newText.isEmpty() && newText != editorText()) setEditorText(newText);
+    });
+    connect(m_lsp, &NoxiumLspClient::renameReady, this, [this](const QVariantMap &edit) {
+        const QVariantMap changes = edit.value("changes").toMap();
+        Document *doc = currentDocument();
+        if (!doc) return;
+        const QVariantList edits = changes.value(doc->filePath()).toList();
+        if (edits.isEmpty()) return;
+        QString text = doc->text();
+        QList<QVariantMap> sorted;
+        for (const QVariant &v : edits) sorted.append(v.toMap());
+        std::sort(sorted.begin(), sorted.end(), [](const QVariantMap &a, const QVariantMap &b){
+            const auto as = a.value("range").toMap().value("start").toMap();
+            const auto bs = b.value("range").toMap().value("start").toMap();
+            if (as.value("line").toInt() != bs.value("line").toInt()) return as.value("line").toInt() > bs.value("line").toInt();
+            return as.value("character").toInt() > bs.value("character").toInt();
+        });
+        auto offsetFor = [&](int line, int col) -> int {
+            int off = 0; int l = 0; int i = 0;
+            while (i < text.size() && l < line) { if (text.at(i) == '\n') { l++; off = i+1; } i++; }
+            return qMin(off + col, text.size());
+        };
+        for (const QVariantMap &e : sorted) {
+            const QVariantMap range = e.value("range").toMap();
+            const QVariantMap start = range.value("start").toMap();
+            const QVariantMap end = range.value("end").toMap();
+            const int sOff = offsetFor(start.value("line").toInt(), start.value("character").toInt());
+            const int eOff = offsetFor(end.value("line").toInt(), end.value("character").toInt());
+            if (sOff >= 0 && eOff >= sOff && eOff <= text.size()) text.replace(sOff, eOff - sOff, e.value("newText").toString());
+        }
+        setEditorText(text);
+    });
     QString root = projectRoot();
     if (root.isEmpty()) {
         const Document *document = currentDocument();
@@ -1745,6 +1799,59 @@ QVariantList Backend::problems() const {
     }
     return result;
 }
+
+void Backend::requestLspCompletion() {
+    if (!m_lsp || !m_lsp->isRunning()) { startLsp(); }
+    if (!m_lsp) return;
+    Document *doc = currentDocument();
+    if (!doc || doc->isUntitled()) return;
+    const QString text = doc->text().left(doc->cursorPosition());
+    const int line = text.count('\n');
+    const int col = text.size() - text.lastIndexOf('\n') - 1;
+    m_lsp->requestCompletion(doc->filePath(), line, col);
+}
+
+void Backend::requestLspDefinition() {
+    if (!m_lsp || !m_lsp->isRunning()) startLsp();
+    if (!m_lsp) return;
+    Document *doc = currentDocument();
+    if (!doc || doc->isUntitled()) return;
+    const QString text = doc->text().left(doc->cursorPosition());
+    const int line = text.count('\n');
+    const int col = text.size() - text.lastIndexOf('\n') - 1;
+    m_lsp->requestDefinition(doc->filePath(), line, col);
+}
+
+void Backend::requestLspHover() {
+    if (!m_lsp || !m_lsp->isRunning()) startLsp();
+    if (!m_lsp) return;
+    Document *doc = currentDocument();
+    if (!doc || doc->isUntitled()) return;
+    const QString text = doc->text().left(doc->cursorPosition());
+    const int line = text.count('\n');
+    const int col = text.size() - text.lastIndexOf('\n') - 1;
+    m_lsp->requestHover(doc->filePath(), line, col);
+}
+
+void Backend::formatDocument() {
+    if (!m_lsp || !m_lsp->isRunning()) startLsp();
+    if (!m_lsp) return;
+    Document *doc = currentDocument();
+    if (!doc || doc->isUntitled()) return;
+    m_lsp->requestFormatting(doc->filePath());
+}
+
+void Backend::renameSymbol(const QString &newName) {
+    if (!m_lsp || !m_lsp->isRunning()) startLsp();
+    if (!m_lsp || newName.trimmed().isEmpty()) return;
+    Document *doc = currentDocument();
+    if (!doc || doc->isUntitled()) return;
+    const QString text = doc->text().left(doc->cursorPosition());
+    const int line = text.count('\n');
+    const int col = text.size() - text.lastIndexOf('\n') - 1;
+    m_lsp->requestRename(doc->filePath(), line, col, newName.trimmed());
+}
+
 
 void Backend::handleLspDiagnostics(const QString &uri, const QVariantList &items) {
     m_lspDiagnostics[uri] = items;

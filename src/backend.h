@@ -51,6 +51,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool splitCanRedo READ splitCanRedo NOTIFY splitStateChanged)
     Q_PROPERTY(QString sessionPath READ sessionPath NOTIFY stateDirectoryChanged)
     Q_PROPERTY(QVariantList problems READ problems NOTIFY problemsChanged)
+    Q_PROPERTY(QVariantList lspCompletions READ lspCompletions NOTIFY lspCompletionsChanged)
+    Q_PROPERTY(QString lspHoverText READ lspHoverText NOTIFY lspHoverChanged)
     Q_PROPERTY(bool wordWrap READ wordWrap WRITE setWordWrap NOTIFY wordWrapChanged)
     Q_PROPERTY(bool largeFileMode READ largeFileMode NOTIFY largeFileModeChanged)
     Q_PROPERTY(ProjectExplorer *explorer READ explorer CONSTANT)
@@ -176,6 +178,13 @@ public:
     Q_INVOKABLE void stopLsp();
     Q_INVOKABLE QVariantMap lspDiagnostics() const;
     Q_INVOKABLE QVariantList problems() const;
+    Q_INVOKABLE void requestLspCompletion();
+    Q_INVOKABLE void requestLspDefinition();
+    Q_INVOKABLE void requestLspHover();
+    Q_INVOKABLE void formatDocument();
+    Q_INVOKABLE void renameSymbol(const QString &newName);
+    Q_INVOKABLE QVariantList lspCompletions() const { return m_lspCompletions; }
+    Q_INVOKABLE QString lspHoverText() const { return m_lspHoverText; }
 
 signals:
     void currentFileChanged();
@@ -196,6 +205,9 @@ signals:
     void problemsChanged();
     void wordWrapChanged();
     void largeFileModeChanged();
+    void lspCompletionsChanged();
+    void lspHoverChanged();
+    void definitionFound(const QString &file, int line, int column);
 
 private:
     struct ViewState {
@@ -254,6 +266,8 @@ private:
     QHash<QString, QVariantList> m_lspDiagnostics;
     bool m_wordWrap = false;
     bool m_largeFileMode = false;
+    QVariantList m_lspCompletions;
+    QString m_lspHoverText;
     QProcess *m_process = nullptr;
     QVector<QPointer<QSyntaxHighlighter>> m_highlighters;
 };

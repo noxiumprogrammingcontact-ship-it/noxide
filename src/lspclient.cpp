@@ -137,6 +137,37 @@ void NoxiumLspClient::handleProcessOutput()
     }
 }
 
+void NoxiumLspClient::requestCompletion(const QString &uri, int line, int character) {
+    QJsonObject params; QJsonObject td; td.insert("uri", uri); params.insert("textDocument", td);
+    QJsonObject pos; pos.insert("line", line); pos.insert("character", character); params.insert("position", pos);
+    m_pendingRequests.insert(sendRequest("textDocument/completion", params), "completion");
+}
+void NoxiumLspClient::requestHover(const QString &uri, int line, int character) {
+    QJsonObject params; QJsonObject td; td.insert("uri", uri); params.insert("textDocument", td);
+    QJsonObject pos; pos.insert("line", line); pos.insert("character", character); params.insert("position", pos);
+    m_pendingRequests.insert(sendRequest("textDocument/hover", params), "hover");
+}
+void NoxiumLspClient::requestDefinition(const QString &uri, int line, int character) {
+    QJsonObject params; QJsonObject td; td.insert("uri", uri); params.insert("textDocument", td);
+    QJsonObject pos; pos.insert("line", line); pos.insert("character", character); params.insert("position", pos);
+    m_pendingRequests.insert(sendRequest("textDocument/definition", params), "definition");
+}
+void NoxiumLspClient::requestFormatting(const QString &uri) {
+    QJsonObject params; QJsonObject td; td.insert("uri", uri); params.insert("textDocument", td);
+    QJsonObject opts; opts.insert("tabSize", 4); opts.insert("insertSpaces", true); params.insert("options", opts);
+    m_pendingRequests.insert(sendRequest("textDocument/formatting", params), "formatting");
+}
+void NoxiumLspClient::requestRename(const QString &uri, int line, int character, const QString &newName) {
+    QJsonObject params; QJsonObject td; td.insert("uri", uri); params.insert("textDocument", td);
+    QJsonObject pos; pos.insert("line", line); pos.insert("character", character); params.insert("position", pos);
+    params.insert("newName", newName);
+    m_pendingRequests.insert(sendRequest("textDocument/rename", params), "rename");
+}
+void NoxiumLspClient::requestDocumentSymbols(const QString &uri) {
+    QJsonObject params; QJsonObject td; td.insert("uri", uri); params.insert("textDocument", td);
+    m_pendingRequests.insert(sendRequest("textDocument/documentSymbol", params), "symbols");
+}
+
 void NoxiumLspClient::handleMessage(const QJsonObject &message)
 {
     if (message.contains(QStringLiteral("method"))) {
@@ -169,8 +200,51 @@ void NoxiumLspClient::handleMessage(const QJsonObject &message)
         return;
     }
     // Response to an outgoing request.
-    if (message.value(QStringLiteral("id")).toInt() == m_initializeId) {
+    const int id = message.value(QStringLiteral("id")).toInt();
+    if (id == m_initializeId) {
         m_initialized = true;
         sendNotification(QStringLiteral("initialized"), QJsonObject());
+        return;
+    }
+    const QString kind = m_pendingRequests.take(id);
+    const QJsonValue result = message.value(QStringLiteral("result"));
+    if (kind == "completion") {
+        QVariantList items;
+        if (result.isArray()) {
+            for (const QJsonValue &v : result.toArray()) items.append(v.toObject().toVariantMap());
+        } else if (result.isObject()) {
+            for (const QJsonValue &v : result.toObject().value("items").toArray()) items.append(v.toObject().toVariantMap());
+        }
+        emit completionReady(items);
+    } else if (kind == "hover") {
+        QString text;
+        if (result.isObject()) {
+            const QJsonValue contents = result.toObject().value("contents");
+            if (contents.isObject()) text = contents.toObject().value("value").toString();
+            else if (contents.isString()) text = contents.toString();
+        }
+        emit hoverReady(text);
+    } else if (kind == "definition") {
+        if (result.isObject()) {
+            const QJsonObject obj = result.toObject();
+            const QJsonObject range = obj.value("range").toObject();
+            const QJsonObject start = range.value("start").toObject();
+            emit definitionReady(obj.value("uri").toString(), start.value("line").toInt(), start.value("character").toInt());
+        } else if (result.isArray() && !result.toArray().isEmpty()) {
+            const QJsonObject obj = result.toArray().first().toObject();
+            const QJsonObject range = obj.value("range").toObject();
+            const QJsonObject start = range.value("start").toObject();
+            emit definitionReady(obj.value("uri").toString(), start.value("line").toInt(), start.value("character").toInt());
+        }
+    } else if (kind == "formatting") {
+        QVariantList edits;
+        if (result.isArray()) for (const QJsonValue &v : result.toArray()) edits.append(v.toObject().toVariantMap());
+        emit formattingReady(edits);
+    } else if (kind == "rename") {
+        if (result.isObject()) emit renameReady(result.toObject().toVariantMap());
+    } else if (kind == "symbols") {
+        QVariantList items;
+        if (result.isArray()) for (const QJsonValue &v : result.toArray()) items.append(v.toObject().toVariantMap());
+        emit documentSymbolsReady(items);
     }
 }

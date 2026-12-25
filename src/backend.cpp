@@ -84,9 +84,9 @@ protected:
         // Strings are applied last so grammar words inside strings remain
         // string-colored instead of being mistaken for keywords or built-ins.
         paint(QRegularExpression(R"("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"), string);
-        // String interpolation: the expression inside {expr} in a string
-        // literal is highlighted with the variable color instead of the
-        // string color.
+        // String interpolation: highlight {expr} inside string literals.
+        // Noxium uses {{ / }} for literal braces and leaves {} / {0} as
+        // printf-style placeholders.
         {
             auto interpStringRe = QRegularExpression(R"("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')");
             auto stringMatches = interpStringRe.globalMatch(text);
@@ -94,18 +94,25 @@ protected:
                 auto stringMatch = stringMatches.next();
                 const int base = stringMatch.capturedStart();
                 const QString str = stringMatch.capturedTexts().value(0);
-                QRegularExpression groupRe(QStringLiteral("\\{([^{}]*)\\}"));
+                QRegularExpression groupRe(QStringLiteral("(?<!\\{)\\{([^{}]*)\\}(?!\\})"));
                 auto groupMatches = groupRe.globalMatch(str);
                 while (groupMatches.hasNext()) {
                     auto group = groupMatches.next();
+                    const QString expr = group.captured(1).trimmed();
+                    if (expr.isEmpty())
+                        continue;
+                    bool numeric = !expr.isEmpty();
+                    for (const QChar &ch : expr) {
+                        if (!ch.isDigit()) { numeric = false; break; }
+                    }
+                    if (numeric)
+                        continue;
                     const int exprStart = base + group.capturedStart(1);
                     const int exprEnd = base + group.capturedEnd(1);
-                    if (exprEnd <= exprStart) {
+                    if (exprEnd <= exprStart)
                         continue;
-                    }
-                    QColor varColor = type;
                     QTextCharFormat varFormat;
-                    varFormat.setForeground(varColor);
+                    varFormat.setForeground(type);
                     setFormat(exprStart, exprEnd - exprStart, varFormat);
                 }
             }

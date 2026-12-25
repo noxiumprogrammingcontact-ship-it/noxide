@@ -534,12 +534,12 @@ private slots:
     }
 
     void languageCompletionsAreModuleAware() {
-        const QVariantList completions = noxiumCompletions(QVector<NoxiumSymbol>(), QStringLiteral("io.show"));
+        const QVariantList completions = noxiumCompletions(QVector<NoxiumSymbol>(), QStringLiteral("io.pr"));
         QVERIFY(!completions.isEmpty());
         bool saw = false;
         for (const QVariant &item : completions) {
             const QVariantMap map = item.toMap();
-            if (map.value("label").toString() == "show_line")
+            if (map.value("label").toString() == "print")
                 saw = true;
         }
         QVERIFY(saw);

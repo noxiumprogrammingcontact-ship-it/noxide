@@ -26,13 +26,13 @@ QStringList noxiumKeywords() {
 }
 
 QStringList noxiumModules() {
-    return splitList("c all io text math memory time characters convert data net microservices services quantum sentinel forge nexus pulse vault cosmos vision neural genesis noxmap");
+    return splitList("c all io text math memory time characters convert data net microservices services quantum sentinel forge nexus pulse vault cosmos vision neural genesis noxmap fs json");
 }
 
 QStringList noxiumBuiltins() {
     return splitList(
         "map_make map_get map_set map_delete map_has map_keys map_values map_len map_merge remove_key "
-        "printf print println show say ask show_line show_text read_line read_text_file write_text_file append_text_file file_exists format_text "
+        "printf print println show say ask print show_text read_line read_text_file write_text_file append_text_file file_exists format_text "
         "length_of_text join_text split_text trim_text find_text replace_text make_uppercase make_lowercase text_contains square_root_of power_of absolute_value round_down round_up smallest_of largest_of "
         "to_whole_number to_number to_text number_to_text text_to_number random_number random_up_to current_time_text current_timestamp sleep_for_milliseconds "
         "is_letter is_digit is_space is_uppercase_letter is_lowercase_letter length_of append_to_list keys_of values_of has_key contains_item range_from_to "
@@ -42,12 +42,14 @@ QStringList noxiumBuiltins() {
 
 static QStringList moduleMembers(const QString &module) {
     if (module == "noxmap" || module == "map") return splitList("make get set put has delete remove keys values len length merge");
-    if (module == "io") return splitList("show_line show_text read_line read_text_file write_text_file append_text_file file_exists format_text printf print println show say ask");
+    if (module == "io") return splitList("print show_text read_line read_text_file write_text_file append_text_file file_exists format_text printf print println show say ask");
     if (module == "text") return splitList("length_of_text join_text split_text trim_text find_text replace_text make_uppercase make_lowercase text_contains");
     if (module == "math") return splitList("square_root_of power_of absolute_value round_down round_up smallest_of largest_of");
     if (module == "memory" || module == "convert") return splitList("to_whole_number to_number to_text number_to_text text_to_number random_number random_up_to");
     if (module == "time") return splitList("current_time_text current_timestamp sleep_for_milliseconds");
     if (module == "data") return splitList("length_of append_to_list remove_key keys_of values_of has_key contains_item range_from_to make_json read_json text_to_json");
+    if (module == "fs") return splitList("read read_text write write_text append append_text exists is_file size modified abs name");
+    if (module == "json") return splitList("encode decode pretty read make parse");
     if (module == "types") return splitList("change_to can_change_to type_of");
     if (module == "characters") return splitList("is_letter is_digit is_space is_uppercase_letter is_lowercase_letter");
     if (module == "net") return splitList("http_server http_start http_stop http_get http_post http_put http_delete http_json http_status");

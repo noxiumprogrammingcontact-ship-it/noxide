@@ -35,6 +35,20 @@ ApplicationWindow {
     property string explorerPromptText: ""
     property string explorerPromptPath: ""
     property bool deleteConfirmOpen: false
+    property string sidebarMode: "explorer"
+    property bool findBarOpen: false
+    property bool findReplaceOpen: false
+    property bool findCaseSensitive: false
+    property bool findRegex: false
+    property bool findWholeWord: false
+    property var findMatches: []
+    property int findIndex: -1
+    property string findStatus: ""
+    property var projectSearchResults: ({ ok: true, count: 0, fileCount: 0, matches: [], files: [] })
+    property string projectSearchMessage: ""
+    property var replacePreviewResult: ({ ok: true, totalReplacements: 0, files: [] })
+    property var replacePreviewRows: []
+    property bool replacePreviewOpen: false
     property var paletteResults: []
     property var paletteCommands: [
         { key: "new", label: qsTr("File: New File"), category: qsTr("File"), shortcut: "Ctrl+N" },
@@ -355,6 +369,196 @@ ApplicationWindow {
         return info.isDir ? relative + "/" : relative.substring(0, relative.lastIndexOf("/") + 1)
     }
 
+    function openFind(replace) {
+        if (!findBarOpen) {
+            const start = backend.selectionStart
+            const end = backend.selectionEnd
+            const selected = start !== end ? backend.editorText.substring(start, end) : ""
+            if (selected !== "" && selected.indexOf("\n") < 0 && selected.length < 200)
+                findField.text = selected
+        }
+        findBarOpen = true
+        findReplaceOpen = replace
+        updateFind(true)
+        findField.forceActiveFocus()
+        findField.selectAll()
+    }
+
+    function closeFind() {
+        findBarOpen = false
+        findMatches = []
+        findIndex = -1
+        findStatus = ""
+        editor.forceActiveFocus()
+    }
+
+    function selectFindMatch(index, sync = true) {
+        if (index < 0 || index >= findMatches.length)
+            return
+        findIndex = index
+        const match = findMatches[index]
+        const wasSyncing = win.syncingEditor
+        win.syncingEditor = true
+        editor.select(match.start, match.end)
+        win.syncingEditor = wasSyncing
+        if (sync)
+            backend.setCursorState(editor.cursorPosition, editor.selectionStart, editor.selectionEnd)
+        findStatus = qsTr("%1 of %2").arg(index + 1).arg(findMatches.length)
+    }
+
+    function updateFind(resetIndex) {
+        if (!findBarOpen)
+            return
+        const query = findField.text
+        if (query === "") {
+            findMatches = []
+            findIndex = -1
+            findStatus = ""
+            return
+        }
+        const result = backend.findInFile(query, findRegex, findCaseSensitive, findWholeWord)
+        if (!result.ok) {
+            findMatches = []
+            findIndex = -1
+            findStatus = result.error
+            return
+        }
+        findMatches = result.matches
+        if (findMatches.length === 0) {
+            findIndex = -1
+            findStatus = qsTr("No results")
+            return
+        }
+        if (resetIndex || findIndex < 0 || findIndex >= findMatches.length) {
+            findIndex = 0
+            if (resetIndex) {
+                const cursor = backend.cursorPosition
+                for (let i = 0; i < findMatches.length; ++i) {
+                    if (findMatches[i].start >= cursor) {
+                        findIndex = i
+                        break
+                    }
+                }
+            }
+        }
+        selectFindMatch(findIndex)
+    }
+
+    function findNext(direction) {
+        if (!findBarOpen)
+            return
+        if (findMatches.length === 0)
+            updateFind(true)
+        if (findMatches.length === 0)
+            return
+        let next = findIndex + direction
+        if (next < 0)
+            next = findMatches.length - 1
+        else if (next >= findMatches.length)
+            next = 0
+        selectFindMatch(next)
+    }
+
+    function replaceCurrentMatch() {
+        if (findIndex < 0 || findIndex >= findMatches.length)
+            return
+        const match = findMatches[findIndex]
+        backend.replaceMatch(match.start, match.end, findField.text, replaceField.text,
+                             findRegex, findCaseSensitive, findWholeWord)
+        updateFind(false)
+    }
+
+    function replaceAllInFileAction() {
+        const result = backend.replaceAllInFile(findField.text, replaceField.text,
+                                                findRegex, findCaseSensitive, findWholeWord)
+        if (!result.ok) {
+            findStatus = result.error
+            return
+        }
+        const replaced = result.replacements
+        updateFind(true)
+        if (replaced > 0)
+            findStatus = qsTr("Replaced %1").arg(replaced)
+    }
+
+    function openProjectSearch() {
+        sidebarOpen = true
+        sidebarMode = "search"
+        Qt.callLater(function() {
+            projectSearchField.forceActiveFocus()
+            projectSearchField.selectAll()
+        })
+    }
+
+    function runProjectSearch() {
+        if (backend.projectRoot === "") {
+            projectSearchMessage = qsTr("Open a project folder first")
+            return
+        }
+        projectSearchResults = backend.searchInProject(projectSearchField.text, projectSearchGlob.text,
+                                                       findRegex, findCaseSensitive, findWholeWord, 1000)
+        if (!projectSearchResults.ok) {
+            projectSearchMessage = projectSearchResults.error
+        } else if (projectSearchResults.count === 0) {
+            projectSearchMessage = qsTr("No results")
+        } else {
+            projectSearchMessage = qsTr("%1 results in %2 files")
+                .arg(projectSearchResults.count).arg(projectSearchResults.fileCount)
+                + (projectSearchResults.truncated ? qsTr(" (truncated)") : "")
+        }
+    }
+
+    function requestProjectReplacePreview() {
+        if (projectSearchField.text === "")
+            return
+        replacePreviewResult = backend.previewProjectReplace(projectSearchField.text, projectReplaceField.text,
+                                                             projectSearchGlob.text, findRegex,
+                                                             findCaseSensitive, findWholeWord)
+        if (!replacePreviewResult.ok) {
+            projectSearchMessage = replacePreviewResult.error
+            return
+        }
+        if (replacePreviewResult.totalReplacements === 0) {
+            projectSearchMessage = qsTr("No matches to replace")
+            return
+        }
+        const rows = []
+        const files = replacePreviewResult.files
+        for (let i = 0; i < files.length; ++i) {
+            const file = files[i]
+            const changes = file.changes || []
+            for (let j = 0; j < changes.length; ++j) {
+                const change = changes[j]
+                rows.push({
+                    relativePath: file.relativePath,
+                    showFile: j === 0,
+                    kind: change.kind,
+                    text: change.text,
+                    oldLine: change.oldLine,
+                    newLine: change.newLine
+                })
+            }
+        }
+        replacePreviewRows = rows
+        replacePreviewOpen = true
+    }
+
+    function applyProjectReplacement() {
+        const result = backend.applyProjectReplace(projectSearchField.text, projectReplaceField.text,
+                                                   projectSearchGlob.text, findRegex,
+                                                   findCaseSensitive, findWholeWord)
+        replacePreviewOpen = false
+        if (!result.ok) {
+            projectSearchMessage = result.error
+            return
+        }
+        runProjectSearch()
+        projectSearchMessage = qsTr("Replaced %1 occurrences in %2 files")
+            .arg(result.totalReplacements).arg(result.changedFiles)
+        if (result.skippedDirty && result.skippedDirty.length > 0)
+            projectSearchMessage += qsTr(" · skipped dirty: ") + result.skippedDirty.join(", ")
+    }
+
     // Editing behavior ported from the original Noxide editor: pair opening
     // braces/parens/brackets/quotes, skip an existing closer, and expand
     // `{}` into an indented block on Enter.
@@ -583,9 +787,13 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+G"; onActivated: showPalette(":") }
     Shortcut { sequence: "Ctrl+Shift+O"; onActivated: showPalette("@") }
     Shortcut { sequence: "Ctrl+B"; onActivated: sidebarOpen = !sidebarOpen }
+    Shortcut { sequence: "Ctrl+F"; onActivated: openFind(false) }
+    Shortcut { sequence: "Ctrl+H"; onActivated: openFind(true) }
+    Shortcut { sequence: "Ctrl+Shift+F"; onActivated: openProjectSearch() }
     Shortcut { sequence: "Ctrl+\\"; onActivated: backend.toggleSplit() }
     Shortcut { sequence: "Ctrl+Shift+\\"; onActivated: backend.swapSplit() }
     Shortcut { sequence: "Escape"; enabled: paletteOpen; onActivated: closePalette() }
+    Shortcut { sequence: "Escape"; enabled: findBarOpen && !paletteOpen && !replacePreviewOpen; onActivated: closeFind() }
     onClosing: function(close) {
         backend.saveSession()
         close.accepted = true
@@ -641,8 +849,20 @@ ApplicationWindow {
                     ToolTip.text: sidebarOpen ? qsTr("Hide explorer") : qsTr("Show explorer")
                     onClicked: sidebarOpen = !sidebarOpen
                 }
-                ToolButton { text: "▣"; font.pixelSize: 22; ToolTip.visible: hovered; ToolTip.text: qsTr("Explorer") }
-                ToolButton { text: "⌕"; font.pixelSize: 22; ToolTip.visible: hovered; ToolTip.text: qsTr("Search"); onClicked: showPalette() }
+                ToolButton {
+                    text: "▣"
+                    font.pixelSize: 22
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Explorer")
+                    onClicked: { sidebarOpen = true; sidebarMode = "explorer" }
+                }
+                ToolButton {
+                    text: "⌕"
+                    font.pixelSize: 22
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Search (Ctrl+Shift+F)")
+                    onClicked: openProjectSearch()
+                }
                 ToolButton { text: "⑂"; font.pixelSize: 22; ToolTip.visible: hovered; ToolTip.text: qsTr("Source control") }
                 ToolButton { text: "▶"; font.pixelSize: 22; ToolTip.visible: hovered; ToolTip.text: qsTr("Run") ; onClicked: backend.runNoxium("run") }
             }
@@ -655,6 +875,7 @@ ApplicationWindow {
             clip: true
             color: Qt.darker(theme.background, 112)
             ColumnLayout {
+                visible: win.sidebarMode === "explorer"
                 anchors.fill: parent
                 anchors.margins: 10
                 spacing: 8
@@ -774,6 +995,162 @@ ApplicationWindow {
                     font.pixelSize: 11
                 }
             }
+            ColumnLayout {
+                visible: win.sidebarMode === "search"
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 6
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: qsTr("SEARCH"); color: theme.foreground; font.bold: true; font.pixelSize: 12 }
+                    Item { Layout.fillWidth: true }
+                    ToolButton {
+                        text: "▣"
+                        font.pixelSize: 12
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Back to explorer")
+                        onClicked: win.sidebarMode = "explorer"
+                    }
+                }
+                TextField {
+                    id: projectSearchField
+                    objectName: "projectSearchField"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Search in project…")
+                    font.pixelSize: 12
+                    onAccepted: runProjectSearch()
+                    Keys.onReturnPressed: function(event) {
+                        if ((event.modifiers & Qt.ShiftModifier) !== 0) {
+                            findNext(-1)
+                        } else {
+                            runProjectSearch()
+                        }
+                    }
+                }
+                TextField {
+                    id: projectReplaceField
+                    objectName: "projectReplaceField"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Replace…")
+                    font.pixelSize: 12
+                }
+                TextField {
+                    id: projectSearchGlob
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("files to include (e.g. *.nox, src/**)")
+                    font.pixelSize: 11
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 3
+                    ToolButton {
+                        text: "Aa"
+                        font.pixelSize: 11
+                        checkable: true
+                        checked: win.findCaseSensitive
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Match case")
+                        onClicked: { win.findCaseSensitive = checked; if (projectSearchField.text !== "") runProjectSearch() }
+                    }
+                    ToolButton {
+                        text: "ab"
+                        font.pixelSize: 11
+                        checkable: true
+                        checked: win.findWholeWord
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Match whole word")
+                        onClicked: { win.findWholeWord = checked; if (projectSearchField.text !== "") runProjectSearch() }
+                    }
+                    ToolButton {
+                        text: ".*"
+                        font.pixelSize: 11
+                        checkable: true
+                        checked: win.findRegex
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Use regular expression")
+                        onClicked: { win.findRegex = checked; if (projectSearchField.text !== "") runProjectSearch() }
+                    }
+                    Item { Layout.fillWidth: true }
+                    ToolButton {
+                        text: qsTr("Search")
+                        font.pixelSize: 11
+                        onClicked: runProjectSearch()
+                    }
+                    ToolButton {
+                        objectName: "projectPreviewReplaceButton"
+                        text: qsTr("Replace…")
+                        font.pixelSize: 11
+                        enabled: projectSearchField.text !== ""
+                        onClicked: requestProjectReplacePreview()
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: projectSearchMessage !== ""
+                    text: projectSearchMessage
+                    color: theme.accent
+                    font.pixelSize: 11
+                    wrapMode: Text.Wrap
+                }
+                ListView {
+                    id: projectSearchList
+                    objectName: "projectSearchList"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    model: win.projectSearchResults.matches || []
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                    delegate: Rectangle {
+                        id: projectResultRow
+                        required property var modelData
+                        width: projectSearchList.width
+                        height: 38
+                        color: projectResultRowMouse.containsMouse ? Qt.lighter(theme.background, 135) : "transparent"
+                        Label {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 4
+                            anchors.right: parent.right
+                            anchors.rightMargin: 4
+                            anchors.top: parent.top
+                            anchors.topMargin: 2
+                            text: modelData.relativePath + ":" + modelData.line
+                            color: theme.accent
+                            font.pixelSize: 11
+                            elide: Text.ElideMiddle
+                        }
+                        Label {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 10
+                            anchors.right: parent.right
+                            anchors.rightMargin: 4
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 2
+                            text: modelData.lineText
+                            color: theme.foreground
+                            font.family: "monospace"
+                            font.pixelSize: 10
+                            elide: Text.ElideRight
+                        }
+                        ToolTip.visible: projectResultRowMouse.containsMouse
+                        ToolTip.text: modelData.relativePath + ":" + modelData.line + ":" + modelData.column
+                        MouseArea {
+                            id: projectResultRowMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onClicked: backend.gotoLocation(modelData.path, modelData.line, modelData.column)
+                        }
+                    }
+                }
+                Label {
+                    visible: (win.projectSearchResults.count || 0) === 0 && projectSearchMessage === ""
+                    Layout.fillWidth: true
+                    text: qsTr("Search across the project (Ctrl+Shift+F).")
+                    color: theme.foreground
+                    opacity: 0.5
+                    font.pixelSize: 11
+                    wrapMode: Text.Wrap
+                }
+            }
         }
 
         ColumnLayout {
@@ -866,6 +1243,141 @@ ApplicationWindow {
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            Rectangle {
+                objectName: "findBar"
+                visible: win.findBarOpen
+                Layout.fillWidth: true
+                Layout.preferredHeight: win.findReplaceOpen ? 82 : 44
+                color: Qt.darker(theme.background, 118)
+                border.color: theme.colors.selection
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 8
+                    anchors.topMargin: 5
+                    anchors.bottomMargin: 5
+                    spacing: 4
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+                        TextField {
+                            id: findField
+                            objectName: "findField"
+                            Layout.preferredWidth: 240
+                            Layout.maximumWidth: 360
+                            Layout.fillWidth: true
+                            placeholderText: qsTr("Find…")
+                            font.family: "monospace"
+                            font.pixelSize: 12
+                            onTextChanged: if (win.findBarOpen) win.updateFind(true)
+                            Keys.onReturnPressed: function(event) {
+                                win.findNext((event.modifiers & Qt.ShiftModifier) !== 0 ? -1 : 1)
+                            }
+                            Keys.onEnterPressed: function(event) {
+                                win.findNext((event.modifiers & Qt.ShiftModifier) !== 0 ? -1 : 1)
+                            }
+                            Keys.onEscapePressed: win.closeFind()
+                        }
+                        ToolButton {
+                            text: "Aa"
+                            font.pixelSize: 11
+                            checkable: true
+                            checked: win.findCaseSensitive
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Match case")
+                            onClicked: { win.findCaseSensitive = checked; win.updateFind(true) }
+                        }
+                        ToolButton {
+                            text: "ab"
+                            font.pixelSize: 11
+                            checkable: true
+                            checked: win.findWholeWord
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Match whole word")
+                            onClicked: { win.findWholeWord = checked; win.updateFind(true) }
+                        }
+                        ToolButton {
+                            text: ".*"
+                            font.pixelSize: 11
+                            checkable: true
+                            checked: win.findRegex
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Use regular expression")
+                            onClicked: { win.findRegex = checked; win.updateFind(true) }
+                        }
+                        Label {
+                            id: findStatusLabel
+                            objectName: "findStatusLabel"
+                            Layout.preferredWidth: 110
+                            text: win.findStatus
+                            color: theme.accent
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
+                        }
+                        Item { Layout.fillWidth: true }
+                        ToolButton {
+                            text: "↑"
+                            font.pixelSize: 12
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Previous match (Shift+Enter)")
+                            onClicked: win.findNext(-1)
+                        }
+                        ToolButton {
+                            text: "↓"
+                            font.pixelSize: 12
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Next match (Enter)")
+                            onClicked: win.findNext(1)
+                        }
+                        ToolButton {
+                            text: "⇄"
+                            font.pixelSize: 12
+                            checkable: true
+                            checked: win.findReplaceOpen
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Toggle replace")
+                            onClicked: win.findReplaceOpen = checked
+                        }
+                        ToolButton {
+                            text: "✕"
+                            font.pixelSize: 12
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Close find")
+                            onClicked: win.closeFind()
+                        }
+                    }
+                    RowLayout {
+                        visible: win.findReplaceOpen
+                        Layout.fillWidth: true
+                        spacing: 4
+                        TextField {
+                            id: replaceField
+                            objectName: "replaceField"
+                            Layout.preferredWidth: 240
+                            Layout.maximumWidth: 360
+                            Layout.fillWidth: true
+                            placeholderText: qsTr("Replace…")
+                            font.family: "monospace"
+                            font.pixelSize: 12
+                            Keys.onReturnPressed: win.replaceCurrentMatch()
+                            Keys.onEscapePressed: win.closeFind()
+                        }
+                        ToolButton {
+                            text: qsTr("Replace")
+                            font.pixelSize: 11
+                            onClicked: win.replaceCurrentMatch()
+                        }
+                        ToolButton {
+                            objectName: "replaceAllButton"
+                            text: qsTr("Replace All")
+                            font.pixelSize: 11
+                            onClicked: win.replaceAllInFileAction()
+                        }
+                        Item { Layout.fillWidth: true }
                     }
                 }
             }
@@ -1320,6 +1832,96 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
                 Button { text: qsTr("Cancel"); onClicked: deleteConfirmOpen = false }
                 Button { text: qsTr("Delete"); onClicked: deleteSelectedExplorerEntry() }
+            }
+        }
+    }
+
+    Popup {
+        id: replacePreview
+        objectName: "replacePreview"
+        visible: replacePreviewOpen
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(780, win.width - 80)
+        height: Math.min(560, win.height - 120)
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        padding: 14
+        background: Rectangle { color: theme.background; border.color: theme.accent; radius: theme.radius }
+        onClosed: replacePreviewOpen = false
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 8
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    text: qsTr("Replace all preview — %1 replacements in %2 files")
+                        .arg(replacePreviewResult.totalReplacements || 0)
+                        .arg(replacePreviewResult.fileCount || 0)
+                    color: theme.accent
+                    font.bold: true
+                }
+                Item { Layout.fillWidth: true }
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                color: Qt.darker(theme.background, 115)
+                radius: 4
+                clip: true
+                ListView {
+                    id: previewList
+                    anchors.fill: parent
+                    anchors.margins: 4
+                    clip: true
+                    model: win.replacePreviewRows
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                    delegate: Item {
+                        id: previewRow
+                        required property var modelData
+                        width: previewList.width
+                        height: modelData.showFile ? 42 : 20
+                        Label {
+                            visible: previewRow.modelData.showFile
+                            x: 4
+                            y: 1
+                            width: parent.width - 8
+                            height: 16
+                            text: previewRow.modelData.relativePath
+                            color: theme.accent
+                            font.pixelSize: 11
+                            font.bold: true
+                            elide: Text.ElideMiddle
+                        }
+                        Label {
+                            x: 6
+                            y: previewRow.modelData.showFile ? 19 : 1
+                            width: parent.width - 12
+                            height: 18
+                            text: (previewRow.modelData.kind === "add" ? "+ "
+                                   : previewRow.modelData.kind === "remove" ? "- " : "  ")
+                                  + previewRow.modelData.text
+                            color: previewRow.modelData.kind === "add" ? theme.colors.green
+                                   : previewRow.modelData.kind === "remove" ? theme.colors.red
+                                   : theme.foreground
+                            opacity: previewRow.modelData.kind === "context" ? 0.6 : 1.0
+                            font.family: "monospace"
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Button { text: qsTr("Cancel"); onClicked: replacePreviewOpen = false }
+                Button {
+                    objectName: "replacePreviewApply"
+                    text: qsTr("Replace All")
+                    highlighted: true
+                    onClicked: applyProjectReplacement()
+                }
             }
         }
     }

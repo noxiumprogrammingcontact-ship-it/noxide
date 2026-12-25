@@ -7,7 +7,9 @@
 #include <QWheelEvent>
 
 #include "backend.h"
+#include "diff.h"
 #include "language.h"
+#include "search.h"
 #include "theme.h"
 
 class NoxideIdeTests : public QObject {
@@ -326,6 +328,268 @@ private slots:
         QCoreApplication::processEvents();
         QCOMPARE(ui.window->property("paletteOpen").toBool(), false);
         QVERIFY(ui.backend.cursorPosition() > 0);
+    }
+
+    void findAndReplaceInFileAndProject() {
+        QTemporaryDir dir;
+        const QString root = dir.path();
+        QVERIFY(writeFile(root + "/nox.toml", "[package]\nname = \"search\"\n"));
+        const QString mainFile = root + "/main.nox";
+        const QString libFile = root + "/lib.nox";
+        QVERIFY(writeFile(mainFile, "owner Main\nfoo foo foobar FOO\nvar x = foo(1)\n"));
+        QVERIFY(writeFile(libFile, "f\"foo\" paras() {\n    return \"foo\"\n}\n"));
+        QVERIFY(QDir().mkpath(root + "/node_modules/pkg"));
+        QVERIFY(writeFile(root + "/node_modules/pkg/ignored.nox", "foo foo foo\n"));
+
+        Backend backend;
+        backend.openFile(mainFile);
+
+        QVariantMap found = backend.findInFile("foo", false, true, false);
+        QVERIFY(found.value("ok").toBool());
+        QCOMPARE(found.value("count").toInt(), 4); // foo, foo, foobar, foo(1)
+        QVariantList matches = found.value("matches").toList();
+        QCOMPARE(matches.first().toMap().value("line").toInt(), 2);
+        QCOMPARE(matches.first().toMap().value("column").toInt(), 1);
+        QVERIFY(matches.first().toMap().value("lineText").toString().contains("foo foo foobar FOO"));
+
+        // Case-insensitive adds FOO; whole-word removes foobar.
+        QCOMPARE(backend.findInFile("foo", false, false, false).value("count").toInt(), 5);
+        QCOMPARE(backend.findInFile("foo", false, true, true).value("count").toInt(), 3);
+        QCOMPARE(backend.findInFile("foo", false, false, true).value("count").toInt(), 4);
+        // Regex: identifiers followed by an opening paren.
+        const QVariantMap regexFound = backend.findInFile("(\\w+)\\(", true, true, false);
+        QVERIFY(regexFound.value("ok").toBool());
+        QCOMPARE(regexFound.value("count").toInt(), 1);
+        QCOMPARE(regexFound.value("matches").toList().first().toMap().value("matchText").toString(), QString("foo("));
+        const QVariantMap invalid = backend.findInFile("[", true, false, false);
+        QVERIFY(!invalid.value("ok").toBool());
+        QVERIFY(!invalid.value("error").toString().isEmpty());
+        QCOMPARE(backend.findInFile("", false, false, false).value("count").toInt(), 0);
+
+        // Regex replace with backreferences and special replacement escapes.
+        backend.setEditorText("foo(1) bar(22)");
+        QVariantMap replaced = backend.replaceAllInFile("(\\w+)\\((\\d+)\\)", "$2:$1\\n", true, true, false);
+        QVERIFY(replaced.value("ok").toBool());
+        QCOMPARE(replaced.value("replacements").toInt(), 2);
+        QCOMPARE(backend.editorText(), QString("1:foo\n 22:bar\n"));
+        backend.undo();
+        QCOMPARE(backend.editorText(), QString("foo(1) bar(22)"));
+        backend.redo();
+        QCOMPARE(backend.editorText(), QString("1:foo\n 22:bar\n"));
+        // Invalid regex leaves the buffer untouched.
+        QCOMPARE(backend.replaceAllInFile("[", "x", true, false, false).value("replacements").toInt(), 0);
+        QCOMPARE(backend.editorText(), QString("1:foo\n 22:bar\n"));
+
+        backend.setEditorText("alpha beta alpha");
+        // Replace just the second match, using a regex capture.
+        const QVariantMap second = backend.findInFile("a(lpha)", true, true, false);
+        QCOMPARE(second.value("count").toInt(), 2);
+        const QVariantMap match = second.value("matches").toList().at(1).toMap();
+        QVERIFY(backend.replaceMatch(match.value("start").toInt(), match.value("end").toInt(),
+                                     "a(lpha)", "[$1]", true, true, false));
+        QCOMPARE(backend.editorText(), QString("alpha beta [lpha]"));
+        QVERIFY(backend.replaceRange(0, 5, "ALPHA"));
+        QCOMPARE(backend.editorText(), QString("ALPHA beta [lpha]"));
+        QVERIFY(backend.replaceRange(-5, 9999, "x")); // out-of-range indices are clamped
+        QCOMPARE(backend.editorText(), QString("x"));
+        backend.setEditorText("main text");
+        QVERIFY(!backend.replaceMatch(0, 4, "[", "x", true, false, false)); // invalid regex
+        QCOMPARE(backend.editorText(), QString("main text"));
+
+        backend.setEditorText("owner Main\nfoo foo foobar FOO\nvar x = foo(1)\n");
+        const QVariantMap project = backend.searchInProject("foo", "", false, true, false, 100);
+        QVERIFY(project.value("ok").toBool());
+        QCOMPARE(project.value("fileCount").toInt(), 2); // node_modules ignored
+        QCOMPARE(project.value("count").toInt(), 4 + 2);
+        const QVariantMap globbed = backend.searchInProject("foo", "lib.nox", false, true, false, 100);
+        QCOMPARE(globbed.value("fileCount").toInt(), 1);
+        QCOMPARE(globbed.value("count").toInt(), 2);
+        const QVariantMap noxOnly = backend.searchInProject("foo", "*.nox", false, false, true, 100);
+        QCOMPARE(noxOnly.value("count").toInt(), 4 + 2);
+        QVERIFY(!backend.searchInProject("[", "", true, false, false).value("ok").toBool());
+        // Result limit sets the truncated flag.
+        const QVariantMap limited = backend.searchInProject("foo", "", false, true, false, 2);
+        QCOMPARE(limited.value("count").toInt(), 2);
+        QVERIFY(limited.value("truncated").toBool());
+    }
+
+    void projectReplacePreviewAppliesSafely() {
+        QTemporaryDir dir;
+        const QString root = dir.path();
+        QVERIFY(writeFile(root + "/nox.toml", "[package]\nname = \"replace\"\n"));
+        const QString a = root + "/a.nox";
+        const QString b = root + "/src/b.nox";
+        QVERIFY(QDir().mkpath(root + "/src"));
+        QVERIFY(writeFile(a, "old one\nkeep\nold two\n"));
+        QVERIFY(writeFile(b, "f\"oldName\" paras() {\n    return \"old\"\n}\n"));
+
+        Backend backend;
+        backend.openFile(a);
+
+        const QVariantMap preview = backend.previewProjectReplace("old", "new", "", false, true, false);
+        QVERIFY(preview.value("ok").toBool());
+        QCOMPARE(preview.value("totalReplacements").toInt(), 4);
+        QCOMPARE(preview.value("fileCount").toInt(), 2);
+        bool sawAdd = false;
+        bool sawRemove = false;
+        for (const QVariant &fileValue : preview.value("files").toList()) {
+            for (const QVariant &changeValue : fileValue.toMap().value("changes").toList()) {
+                const QVariantMap change = changeValue.toMap();
+                if (change.value("kind").toString() == "add") {
+                    sawAdd = true;
+                    QVERIFY(change.value("text").toString().contains("new"));
+                } else if (change.value("kind").toString() == "remove") {
+                    sawRemove = true;
+                    QVERIFY(change.value("text").toString().contains("old"));
+                }
+            }
+        }
+        QVERIFY(sawAdd);
+        QVERIFY(sawRemove);
+        // Preview never touches disk.
+        QCOMPARE(readFile(a), QString("old one\nkeep\nold two\n"));
+        QCOMPARE(readFile(b), QString("f\"oldName\" paras() {\n    return \"old\"\n}\n"));
+
+        const QVariantMap applied = backend.applyProjectReplace("old", "new", "", false, true, false);
+        QVERIFY(applied.value("ok").toBool());
+        QCOMPARE(applied.value("totalReplacements").toInt(), 4);
+        QCOMPARE(applied.value("changedFiles").toInt(), 2);
+        QCOMPARE(readFile(a), QString("new one\nkeep\nnew two\n"));
+        QCOMPARE(readFile(b), QString("f\"newName\" paras() {\n    return \"new\"\n}\n"));
+        // The clean open tab follows the change and is not dirty.
+        QCOMPARE(backend.editorText(), QString("new one\nkeep\nnew two\n"));
+        QVERIFY(!backend.dirty());
+
+        // A dirty open buffer is skipped instead of being clobbered.
+        backend.setEditorText("new one\nkeep\nnew two\nlocal edit\n");
+        backend.newFile();
+        const QVariantMap skipped = backend.applyProjectReplace("new", "fresh", "", false, true, false);
+        QVERIFY(skipped.value("ok").toBool());
+        QCOMPARE(skipped.value("changedFiles").toInt(), 1);
+        QCOMPARE(readFile(b), QString("f\"freshName\" paras() {\n    return \"fresh\"\n}\n"));
+        QVERIFY(skipped.value("skippedDirty").toStringList().contains("a.nox"));
+        backend.activateDocument(backend.documents().at(0).toMap().value("id").toInt());
+        QVERIFY(backend.editorText().contains("local edit"));
+        QVERIFY(backend.dirty());
+
+        // Regex replacement and invalid regex handling.
+        const QVariantMap regexPreview = backend.previewProjectReplace("(fresh)(\\w+)", "$2-$1", "src/*.nox", true, true, false);
+        QVERIFY(regexPreview.value("ok").toBool());
+        QCOMPARE(regexPreview.value("totalReplacements").toInt(), 1);
+        const QVariantMap invalid = backend.previewProjectReplace("[", "x", "", true, false, false);
+        QVERIFY(!invalid.value("ok").toBool());
+        QVERIFY(!invalid.value("error").toString().isEmpty());
+    }
+
+    void lineDiffAndSearchGlobs() {
+        const QVector<DiffLine> diff = diffLines("a\nb\nc\nd\ne\n", "a\nB\nc\nd\ne\nf\n", -1);
+        QCOMPARE(diffChangeCount(diff), 3);
+        int added = 0;
+        int removed = 0;
+        for (const DiffLine &line : diff) {
+            if (line.kind == DiffLine::Added) {
+                ++added;
+                QVERIFY(line.newLine > 0);
+                QCOMPARE(line.oldLine, 0);
+            } else if (line.kind == DiffLine::Removed) {
+                ++removed;
+                QVERIFY(line.oldLine > 0);
+                QCOMPARE(line.newLine, 0);
+            }
+        }
+        QCOMPARE(added, 2);
+        QCOMPARE(removed, 1);
+        const QVector<DiffLine> filtered = diffLines(QString("1\n2\n3\n4\n5\n6\n7\n8\n"), QString("1\n2\n3\n4\nX\n6\n7\n8\n"), 1);
+        QVERIFY(filtered.size() < diff.size() + 10);
+        QVERIFY(filtered.size() >= 3);
+        QVERIFY(diffLines("same\n", "same\n", -1).size() == 1);
+        QVERIFY(diffLines("", "", -1).isEmpty());
+
+        QVERIFY(matchesSearchGlob("", "src/main.nox"));
+        QVERIFY(matchesSearchGlob("*.nox", "src/main.nox"));
+        QVERIFY(!matchesSearchGlob("*.nox", "src/main.txt"));
+        QVERIFY(matchesSearchGlob("src/*", "src/main.nox"));
+        QVERIFY(!matchesSearchGlob("src/*", "tests/main.nox"));
+        QVERIFY(matchesSearchGlob("src/**", "src/deep/main.nox"));
+        QVERIFY(matchesSearchGlob("*.nox,*.toml", "nox.toml"));
+        QVERIFY(matchesSearchGlob("nox", "src/main.nox"));
+        QVERIFY(matchesSearchGlob("makefile", "src/makefile"));
+        QVERIFY(looksBinary(QByteArray("abc\0def", 7)));
+        QVERIFY(!looksBinary(QByteArray("plain text")));
+    }
+
+    void editorFindReplaceBarAndProjectPreview() {
+        EditorUi ui;
+        QVERIFY(ui.ready());
+        const QString toml = ui.dir.filePath("nox.toml");
+        const QString file = ui.dir.filePath("main.nox");
+        QVERIFY(writeFile(toml, "[package]\nname = \"find\"\n"));
+        QVERIFY(writeFile(file, "foo one\nfoo two\nfoo three\n"));
+        ui.backend.openFile(file);
+        QCoreApplication::processEvents();
+
+        QVERIFY(QMetaObject::invokeMethod(ui.window, "openFind", Q_ARG(QVariant, false)));
+        QCoreApplication::processEvents();
+        QCOMPARE(ui.window->property("findBarOpen").toBool(), true);
+        QCOMPARE(ui.window->property("findReplaceOpen").toBool(), false);
+        auto *findField = ui.window->findChild<QQuickItem *>("findField");
+        QVERIFY(findField);
+        QCOMPARE(findField->property("text").toString(), QString());
+        findField->setProperty("text", "foo");
+        QCoreApplication::processEvents();
+        QCOMPARE(ui.window->property("findMatches").toList().size(), 3);
+        QVERIFY(ui.window->property("findStatus").toString().contains("of 3"));
+        // Programmatic selection jumps to the current match.
+        QCOMPARE(ui.backend.selectionEnd() - ui.backend.selectionStart(), 3);
+        const int firstStart = ui.backend.selectionStart();
+        QVERIFY(QMetaObject::invokeMethod(ui.window, "findNext", Q_ARG(QVariant, 1)));
+        QCoreApplication::processEvents();
+        QVERIFY(ui.backend.selectionStart() > firstStart);
+
+        QVERIFY(QMetaObject::invokeMethod(ui.window, "openFind", Q_ARG(QVariant, true)));
+        QCoreApplication::processEvents();
+        QCOMPARE(ui.window->property("findReplaceOpen").toBool(), true);
+        auto *replaceField = ui.window->findChild<QQuickItem *>("replaceField");
+        QVERIFY(replaceField);
+        replaceField->setProperty("text", "bar");
+        QCoreApplication::processEvents();
+        QVERIFY(QMetaObject::invokeMethod(ui.window, "replaceAllInFileAction"));
+        QCoreApplication::processEvents();
+        QCOMPARE(ui.backend.editorText(), QString("bar one\nbar two\nbar three\n"));
+        QVERIFY(ui.backend.dirty());
+        ui.backend.saveFile();
+
+        // Project-wide search and replace preview.
+        QVERIFY(QMetaObject::invokeMethod(ui.window, "openProjectSearch"));
+        QCoreApplication::processEvents();
+        QCOMPARE(ui.window->property("sidebarMode").toString(), QString("search"));
+        auto *projectField = ui.window->findChild<QQuickItem *>("projectSearchField");
+        QVERIFY(projectField);
+        projectField->setProperty("text", "bar");
+        QVERIFY(QMetaObject::invokeMethod(ui.window, "runProjectSearch"));
+        QCoreApplication::processEvents();
+        QCOMPARE(ui.window->property("projectSearchResults").toMap().value("count").toInt(), 3);
+        QVERIFY(QMetaObject::invokeMethod(ui.window, "requestProjectReplacePreview"));
+        QCoreApplication::processEvents();
+        QCOMPARE(ui.window->property("replacePreviewOpen").toBool(), true);
+        QVERIFY(ui.window->property("replacePreviewRows").toList().size() > 0);
+        QCOMPARE(readFile(file), QString("bar one\nbar two\nbar three\n"));
+
+        auto *replaceInput = ui.window->findChild<QQuickItem *>("projectReplaceField");
+        QVERIFY(replaceInput);
+        replaceInput->setProperty("text", "baz");
+        QVERIFY(QMetaObject::invokeMethod(ui.window, "requestProjectReplacePreview"));
+        QCoreApplication::processEvents();
+        QVERIFY(QMetaObject::invokeMethod(ui.window, "applyProjectReplacement"));
+        QCoreApplication::processEvents();
+        QCOMPARE(ui.window->property("replacePreviewOpen").toBool(), false);
+        QCOMPARE(readFile(file), QString("baz one\nbaz two\nbaz three\n"));
+        QCOMPARE(ui.backend.editorText(), QString("baz one\nbaz two\nbaz three\n"));
+        QVERIFY(!ui.backend.dirty());
+
+        QVERIFY(QMetaObject::invokeMethod(ui.window, "closeFind"));
+        QCoreApplication::processEvents();
+        QCOMPARE(ui.window->property("findBarOpen").toBool(), false);
     }
 
     void documentsKeepIndependentTextAndDirtyState() {
@@ -1144,6 +1408,13 @@ private:
         if (!file.open(QIODevice::WriteOnly))
             return false;
         return file.write(contents) == contents.size();
+    }
+
+    static QString readFile(const QString &path) {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly))
+            return QString();
+        return QString::fromUtf8(file.readAll());
     }
 };
 

@@ -131,6 +131,23 @@ public:
     Q_INVOKABLE bool gotoOffset(int offset, int selectionEnd = -1);
     Q_INVOKABLE bool gotoLocation(const QString &path, int line = 1, int column = 1);
 
+    // Search and replace
+    Q_INVOKABLE QVariantMap findInFile(const QString &query, bool regex, bool caseSensitive,
+                                       bool wholeWord) const;
+    Q_INVOKABLE QVariantMap replaceAllInFile(const QString &query, const QString &replacement,
+                                             bool regex, bool caseSensitive, bool wholeWord);
+    Q_INVOKABLE bool replaceRange(int start, int end, const QString &replacement);
+    Q_INVOKABLE bool replaceMatch(int start, int end, const QString &query, const QString &replacement,
+                                  bool regex, bool caseSensitive, bool wholeWord);
+    Q_INVOKABLE QVariantMap searchInProject(const QString &query, const QString &glob, bool regex,
+                                            bool caseSensitive, bool wholeWord, int maxResults = 1000) const;
+    Q_INVOKABLE QVariantMap previewProjectReplace(const QString &query, const QString &replacement,
+                                                  const QString &glob, bool regex, bool caseSensitive,
+                                                  bool wholeWord) const;
+    Q_INVOKABLE QVariantMap applyProjectReplace(const QString &query, const QString &replacement,
+                                                const QString &glob, bool regex, bool caseSensitive,
+                                                bool wholeWord);
+
     // Session
     Q_INVOKABLE bool saveSession();
     Q_INVOKABLE bool restoreSession();

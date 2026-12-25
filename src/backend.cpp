@@ -9,8 +9,42 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 
+#include "diff.h"
 #include "language.h"
 #include "navigation.h"
+#include "search.h"
+
+namespace {
+struct SearchableFile {
+    QString path;
+    QString relativePath;
+    QString text;
+};
+
+QVector<SearchableFile> collectSearchableFiles(const ProjectExplorer *explorer, const QString &glob) {
+    QVector<SearchableFile> results;
+    if (!explorer || explorer->root().isEmpty())
+        return results;
+    const QStringList files = explorer->allFiles();
+    for (const QString &path : files) {
+        const QString relative = explorer->relativePath(path);
+        if (!matchesSearchGlob(glob, relative))
+            continue;
+        const QFileInfo info(path);
+        if (!info.isFile() || info.size() > 5 * 1024 * 1024)
+            continue;
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly))
+            continue;
+        const QByteArray bytes = file.readAll();
+        if (looksBinary(bytes))
+            continue;
+        results.append({QFileInfo(path).absoluteFilePath(), relative, QString::fromUtf8(bytes)});
+    }
+    return results;
+}
+
+}
 #include <QTextStream>
 #include <QSyntaxHighlighter>
 #include <QTextCharFormat>
@@ -910,6 +944,376 @@ bool Backend::gotoLocation(const QString &path, int line, int column) {
             return false;
     }
     return gotoLine(line, column);
+}
+
+QVariantMap Backend::findInFile(const QString &query, bool regex, bool caseSensitive, bool wholeWord) const {
+    QVariantMap result;
+    const Document *document = currentDocument();
+    if (!document) {
+        result.insert("ok", false);
+        result.insert("error", tr("No active document"));
+        return result;
+    }
+    SearchOptions options;
+    options.regex = regex;
+    options.caseSensitive = caseSensitive;
+    options.wholeWord = wholeWord;
+    const TextSearchResult found = searchText(document->text(), query, options);
+    QVariantList matches;
+    for (const SearchMatch &match : found.matches) {
+        QVariantMap entry;
+        entry.insert("start", match.start);
+        entry.insert("end", match.end);
+        entry.insert("line", match.line);
+        entry.insert("column", match.column);
+        entry.insert("lineText", match.lineText);
+        entry.insert("matchText", match.matchText);
+        matches.append(entry);
+    }
+    result.insert("ok", found.isValid());
+    result.insert("error", found.error);
+    result.insert("count", matches.size());
+    result.insert("matches", matches);
+    return result;
+}
+
+QVariantMap Backend::replaceAllInFile(const QString &query, const QString &replacement, bool regex,
+                                      bool caseSensitive, bool wholeWord) {
+    QVariantMap result;
+    Document *document = currentDocument();
+    if (!document) {
+        result.insert("ok", false);
+        result.insert("error", tr("No active document"));
+        return result;
+    }
+    SearchOptions options;
+    options.regex = regex;
+    options.caseSensitive = caseSensitive;
+    options.wholeWord = wholeWord;
+    int replacements = 0;
+    QString error;
+    const QString original = document->text();
+    const QString updated = replaceAllInText(original, query, replacement, options, &replacements, &error);
+    if (!error.isEmpty()) {
+        result.insert("ok", false);
+        result.insert("error", error);
+        result.insert("replacements", 0);
+        return result;
+    }
+    if (replacements > 0) {
+        const int cursor = document->cursorPosition();
+        const int selStart = document->selectionStart();
+        const int selEnd = document->selectionEnd();
+        const ViewState before = viewState();
+        if (document->setText(updated)) {
+            document->setCursor(qBound(0, cursor, updated.size()),
+                                qBound(0, qMin(selStart, updated.size()), updated.size()),
+                                qBound(0, qMin(selEnd, updated.size()), updated.size()));
+            emitViewChanges(before);
+        }
+    }
+    result.insert("ok", true);
+    result.insert("error", QString());
+    result.insert("replacements", replacements);
+    return result;
+}
+
+bool Backend::replaceRange(int start, int end, const QString &replacement) {
+    Document *document = currentDocument();
+    if (!document)
+        return false;
+    const int length = document->text().size();
+    start = qBound(0, start, length);
+    end = qBound(0, end, length);
+    if (start > end)
+        std::swap(start, end);
+    const QString updated = document->text().left(start) + replacement + document->text().mid(end);
+    const ViewState before = viewState();
+    if (!document->setText(updated))
+        return true;
+    const int cursor = qMin(updated.size(), start + replacement.size());
+    document->setCursor(cursor, cursor, cursor);
+    emitViewChanges(before);
+    return true;
+}
+
+bool Backend::replaceMatch(int start, int end, const QString &query, const QString &replacement,
+                           bool regex, bool caseSensitive, bool wholeWord) {
+    const Document *document = currentDocument();
+    if (!document)
+        return false;
+    if (start < 0 || end > document->text().size() || start > end)
+        return false;
+    SearchOptions options;
+    options.regex = regex;
+    options.caseSensitive = caseSensitive;
+    options.wholeWord = wholeWord;
+    QString expanded;
+    QString error;
+    if (query.isEmpty()) {
+        expanded = replacement;
+    } else if (!replacementAtMatch(document->text(), start, query, replacement, options, &expanded, &error)) {
+        if (!error.isEmpty())
+            return false;
+        expanded = replacement;
+    }
+    return replaceRange(start, end, expanded);
+}
+
+QVariantMap Backend::searchInProject(const QString &query, const QString &glob, bool regex,
+                                     bool caseSensitive, bool wholeWord, int maxResults) const {
+    QVariantMap result;
+    SearchOptions options;
+    options.regex = regex;
+    options.caseSensitive = caseSensitive;
+    options.wholeWord = wholeWord;
+    QString error;
+    const QRegularExpression expression = compileSearchExpression(query, options, &error);
+    if (!error.isEmpty() || !expression.isValid()) {
+        result.insert("ok", false);
+        result.insert("error", error.isEmpty() ? tr("Invalid search query") : error);
+        result.insert("count", 0);
+        result.insert("files", QVariantList());
+        return result;
+    }
+    if (query.isEmpty()) {
+        result.insert("ok", true);
+        result.insert("error", QString());
+        result.insert("count", 0);
+        result.insert("fileCount", 0);
+        result.insert("truncated", false);
+        result.insert("matches", QVariantList());
+        result.insert("files", QVariantList());
+        return result;
+    }
+    QVariantList matches;
+    QVariantList files;
+    QHash<QString, int> fileIndex;
+    bool truncated = false;
+    const QVector<SearchableFile> searchable = collectSearchableFiles(m_explorer, glob);
+    for (const SearchableFile &file : searchable) {
+        const TextSearchResult found = searchText(file.text, query, options);
+        if (found.matches.isEmpty())
+            continue;
+        int index = fileIndex.value(file.path, -1);
+        if (index < 0) {
+            QVariantMap fileMap;
+            fileMap.insert("path", file.path);
+            fileMap.insert("relativePath", file.relativePath);
+            fileMap.insert("count", 0);
+            fileMap.insert("matches", QVariantList());
+            files.append(fileMap);
+            index = files.size() - 1;
+            fileIndex.insert(file.path, index);
+        }
+        QVariantMap fileMap = files.at(index).toMap();
+        QVariantList fileMatches = fileMap.value("matches").toList();
+        int fileCount = fileMap.value("count").toInt();
+        for (const SearchMatch &match : found.matches) {
+            if (maxResults > 0 && matches.size() >= maxResults) {
+                truncated = true;
+                break;
+            }
+            QVariantMap entry;
+            entry.insert("path", file.path);
+            entry.insert("relativePath", file.relativePath);
+            entry.insert("line", match.line);
+            entry.insert("column", match.column);
+            entry.insert("start", match.start);
+            entry.insert("end", match.end);
+            entry.insert("lineText", match.lineText);
+            entry.insert("matchText", match.matchText);
+            fileMatches.append(entry);
+            matches.append(entry);
+            ++fileCount;
+        }
+        fileMap.insert("matches", fileMatches);
+        fileMap.insert("count", fileCount);
+        files[index] = fileMap;
+        if (truncated)
+            break;
+    }
+    result.insert("ok", true);
+    result.insert("error", QString());
+    result.insert("count", matches.size());
+    result.insert("fileCount", files.size());
+    result.insert("truncated", truncated);
+    result.insert("matches", matches);
+    result.insert("files", files);
+    return result;
+}
+
+QVariantMap Backend::previewProjectReplace(const QString &query, const QString &replacement,
+                                           const QString &glob, bool regex, bool caseSensitive,
+                                           bool wholeWord) const {
+    QVariantMap result;
+    SearchOptions options;
+    options.regex = regex;
+    options.caseSensitive = caseSensitive;
+    options.wholeWord = wholeWord;
+    QString error;
+    compileSearchExpression(query, options, &error);
+    if (!error.isEmpty()) {
+        result.insert("ok", false);
+        result.insert("error", error);
+        result.insert("totalReplacements", 0);
+        result.insert("files", QVariantList());
+        return result;
+    }
+    if (query.isEmpty()) {
+        result.insert("ok", true);
+        result.insert("error", QString());
+        result.insert("totalReplacements", 0);
+        result.insert("fileCount", 0);
+        result.insert("files", QVariantList());
+        return result;
+    }
+    QVariantList files;
+    int total = 0;
+    for (const SearchableFile &file : collectSearchableFiles(m_explorer, glob)) {
+        int count = 0;
+        const QString updated = replaceAllInText(file.text, query, replacement, options, &count, &error);
+        if (!error.isEmpty()) {
+            result.insert("ok", false);
+            result.insert("error", error);
+            result.insert("totalReplacements", 0);
+            result.insert("files", QVariantList());
+            return result;
+        }
+        if (count == 0)
+            continue;
+        total += count;
+        QVariantList changes;
+        for (const DiffLine &line : diffLines(file.text, updated, 1)) {
+            QVariantMap change;
+            change.insert("kind", line.kind == DiffLine::Added ? "add"
+                               : line.kind == DiffLine::Removed ? "remove" : "context");
+            change.insert("oldLine", line.oldLine);
+            change.insert("newLine", line.newLine);
+            change.insert("text", line.text);
+            changes.append(change);
+        }
+        QVariantMap entry;
+        entry.insert("path", file.path);
+        entry.insert("relativePath", file.relativePath);
+        entry.insert("count", count);
+        entry.insert("changes", changes);
+        files.append(entry);
+    }
+    result.insert("ok", true);
+    result.insert("error", QString());
+    result.insert("totalReplacements", total);
+    result.insert("fileCount", files.size());
+    result.insert("files", files);
+    return result;
+}
+
+QVariantMap Backend::applyProjectReplace(const QString &query, const QString &replacement,
+                                         const QString &glob, bool regex, bool caseSensitive,
+                                         bool wholeWord) {
+    QVariantMap result;
+    SearchOptions options;
+    options.regex = regex;
+    options.caseSensitive = caseSensitive;
+    options.wholeWord = wholeWord;
+    QString error;
+    compileSearchExpression(query, options, &error);
+    if (!error.isEmpty()) {
+        result.insert("ok", false);
+        result.insert("error", error);
+        result.insert("totalReplacements", 0);
+        result.insert("changedFiles", 0);
+        return result;
+    }
+    if (query.isEmpty()) {
+        result.insert("ok", true);
+        result.insert("error", QString());
+        result.insert("totalReplacements", 0);
+        result.insert("changedFiles", 0);
+        return result;
+    }
+    int total = 0;
+    int changedFiles = 0;
+    QStringList skippedDirty;
+    QVector<int> updatedDocumentIds;
+    const ViewState before = viewState();
+    for (const SearchableFile &file : collectSearchableFiles(m_explorer, glob)) {
+        int count = 0;
+        const QString updated = replaceAllInText(file.text, query, replacement, options, &count, &error);
+        if (!error.isEmpty()) {
+            result.insert("ok", false);
+            result.insert("error", error);
+            result.insert("totalReplacements", total);
+            result.insert("changedFiles", changedFiles);
+            return result;
+        }
+        if (count == 0)
+            continue;
+
+        // Check whether an open dirty buffer corresponds to this file before
+        // touching the disk so unsaved edits are not silently clobbered.
+        bool blockedByDirtyBuffer = false;
+        for (const Document &document : m_documents) {
+            if (!document.isUntitled() && document.filePath() == file.path && document.dirty()) {
+                blockedByDirtyBuffer = true;
+                break;
+            }
+        }
+        if (blockedByDirtyBuffer) {
+            skippedDirty.append(file.relativePath);
+            continue;
+        }
+
+        QSaveFile out(file.path);
+        if (!out.open(QIODevice::WriteOnly)) {
+            result.insert("ok", false);
+            result.insert("error", tr("Could not write %1").arg(file.path));
+            result.insert("totalReplacements", total);
+            result.insert("changedFiles", changedFiles);
+            return result;
+        }
+        const QByteArray bytes = updated.toUtf8();
+        if (out.write(bytes) != bytes.size() || !out.commit()) {
+            out.cancelWriting();
+            result.insert("ok", false);
+            result.insert("error", tr("Could not write %1").arg(file.path));
+            result.insert("totalReplacements", total);
+            result.insert("changedFiles", changedFiles);
+            return result;
+        }
+        total += count;
+        ++changedFiles;
+
+        for (Document &document : m_documents) {
+            if (document.isUntitled() || document.filePath() != file.path)
+                continue;
+            const int oldCursor = document.cursorPosition();
+            const int oldSelStart = document.selectionStart();
+            const int oldSelEnd = document.selectionEnd();
+            document.restoreState(updated, updated,
+                                  qBound(0, oldCursor, updated.size()),
+                                  qBound(0, oldSelStart, updated.size()),
+                                  qBound(0, oldSelEnd, updated.size()),
+                                  document.scrollX(), document.scrollY());
+            updatedDocumentIds.append(document.id());
+        }
+    }
+    if (!updatedDocumentIds.isEmpty()) {
+        emit documentsChanged();
+        if (updatedDocumentIds.contains(m_splitDocumentId)) {
+            emit splitChanged();
+            emitSplitChanges();
+        }
+        emitViewChanges(before);
+    }
+    if (m_explorer)
+        m_explorer->refresh();
+    result.insert("ok", true);
+    result.insert("error", QString());
+    result.insert("totalReplacements", total);
+    result.insert("changedFiles", changedFiles);
+    result.insert("skippedDirty", skippedDirty);
+    return result;
 }
 
 bool Backend::saveSession() {

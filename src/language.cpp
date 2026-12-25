@@ -191,6 +191,8 @@ QVariantList noxiumCompletions(const QVector<NoxiumSymbol> &symbols, const QStri
         QStringLiteral("attempt {\n    \n} handle err {\n    \n}\n"), 2);
     add(QStringLiteral("function"), QStringLiteral("snippet"), QStringLiteral("Classic function declaration"),
         QStringLiteral("function name(params) {\n    \n}\n"), 2);
+    add(QStringLiteral("\"... {expr} ...\""), QStringLiteral("snippet"), QStringLiteral("String interpolation"),
+        QStringLiteral("\"total={total}\"\n"), 2);
 
     const QString lower = prefix.toLower();
     for (const QString &keyword : noxiumKeywords())

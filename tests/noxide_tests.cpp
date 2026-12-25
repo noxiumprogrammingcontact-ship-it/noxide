@@ -518,6 +518,20 @@ private slots:
         QVERIFY(!looksBinary(QByteArray("plain text")));
     }
 
+    void languageCompletionsIncludeStringInterpolation() {
+        const QVariantList completions = noxiumCompletions(QVector<NoxiumSymbol>(), QString());
+        bool found = false;
+        for (const QVariant &item : completions) {
+            const QVariantMap map = item.toMap();
+            if (map.value("label").toString() == QStringLiteral("\"... {expr} ...\"")) {
+                found = true;
+                QCOMPARE(map.value("kind").toString(), QStringLiteral("snippet"));
+                QCOMPARE(map.value("insertText").toString(), QStringLiteral("\"total={total}\"\n"));
+            }
+        }
+        QVERIFY(found);
+    }
+
     void editorFindReplaceBarAndProjectPreview() {
         EditorUi ui;
         QVERIFY(ui.ready());

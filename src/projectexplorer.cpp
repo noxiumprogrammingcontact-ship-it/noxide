@@ -221,6 +221,8 @@ void ProjectExplorer::appendChildren(const QString &directory, int depth, QVaria
                 if (list.size() == before + 1 && !selfMatch)
                     list.removeLast();
             } else if (selfMatch) {
+                if (!node.name.endsWith(".nox", Qt::CaseInsensitive))
+                    continue;
                 QVariantMap entry;
                 entry.insert("name", node.name);
                 entry.insert("path", node.path);
@@ -232,6 +234,8 @@ void ProjectExplorer::appendChildren(const QString &directory, int depth, QVaria
             }
             continue;
         }
+        if (!node.isDir && !node.name.endsWith(".nox", Qt::CaseInsensitive))
+            continue;
         QVariantMap entry;
         entry.insert("name", node.name);
         entry.insert("path", node.path);
@@ -340,7 +344,7 @@ QStringList ProjectExplorer::allFiles() const {
                 continue;
             if (info.isDir())
                 pending.append(info.absoluteFilePath());
-            else
+            else if (name.endsWith(".nox", Qt::CaseInsensitive))
                 files.append(info.absoluteFilePath());
         }
     }

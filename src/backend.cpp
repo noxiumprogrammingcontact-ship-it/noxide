@@ -499,6 +499,10 @@ void Backend::handleFileRenamed(const QString &oldPath, const QString &newPath) 
 
 void Backend::openFile(const QString &path) {
     const QString absolute = QFileInfo(path).absoluteFilePath();
+    if (!absolute.endsWith(".nox", Qt::CaseInsensitive)) {
+        setOutput(tr("Noxide only supports .nox files right now: %1").arg(absolute));
+        return;
+    }
     const int existing = indexOfPath(absolute);
     if (existing >= 0) {
         updateProjectRoot(absolute);
@@ -1911,7 +1915,7 @@ QVariantList Backend::tasks() const {
     auto add = [&](const QString &name, const QString &command, const QString &detail) {
         QVariantMap m; m.insert("name", name); m.insert("command", command); m.insert("detail", detail); items.append(m);
     };
-    // Noxium tasks
+    // Noxium-only tasks
     if (!currentFile().isEmpty() && currentFile().endsWith(".nox")) {
         add("Noxium: Run", "noxium run " + currentFile(), "Run current file");
         add("Noxium: Check", "noxium check " + currentFile(), "Check current file");
@@ -1923,16 +1927,7 @@ QVariantList Backend::tasks() const {
             add("Noxium: Test", "noxium test " + root + "/tests", "Run project tests");
             add("Noxium: Manifest", "noxium manifest " + root + "/nox.toml", "Validate manifest");
         }
-        if (QFileInfo::exists(root + "/CMakeLists.txt")) {
-            add("CMake: Build", "cmake --build build", "Build CMake project");
-            add("CMake: Test", "ctest --test-dir build --output-on-failure", "Run CTest");
-        }
-        if (QFileInfo::exists(root + "/Makefile")) {
-            add("Make: Build", "make -C " + root, "Run make");
-            add("Make: Test", "make -C " + root + " test", "Run make test");
-        }
     }
-    add("Shell", qEnvironmentVariable("SHELL", "/bin/bash"), "Open shell");
     return items;
 }
 

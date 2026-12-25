@@ -90,7 +90,8 @@ private slots:
         };
 
         QVERIFY(!entryNamed("main.nox").isEmpty());
-        QVERIFY(!entryNamed("nox.toml").isEmpty());
+        // Noxide is Noxium-only: non-.nox files are not shown.
+        QVERIFY(entryNamed("nox.toml").isEmpty());
         QVERIFY(!entryNamed("src").isEmpty());
         QVERIFY(entryNamed("app.nox").isEmpty());
         QVERIFY(entryNamed("node_modules").isEmpty());
@@ -295,7 +296,7 @@ private slots:
 
         // Files mode: empty query lists project files, typing ranks.
         QVariantList results = ui.window->property("paletteResults").toList();
-        QVERIFY(results.size() >= 2);
+        QVERIFY(results.size() >= 1);
         field->setProperty("text", "alpha");
         QCoreApplication::processEvents();
         results = ui.window->property("paletteResults").toList();

@@ -533,6 +533,39 @@ private slots:
         QVERIFY(found);
     }
 
+    void outlineAndBreadcrumbReflectSymbols() {
+        EditorUi ui;
+        QVERIFY(ui.ready());
+        const QString file = ui.dir.filePath("main.nox");
+        QVERIFY(writeFile(file, "owner demo\n\nf \"alpha\" paras() {\n    return 1\n}\n\nf \"beta\" paras() {\n    return 2\n}\n"));
+        ui.backend.openFile(file);
+        QCoreApplication::processEvents();
+        QVERIFY(QMetaObject::invokeMethod(ui.window, "refreshOutline"));
+        QCoreApplication::processEvents();
+        const QVariantList symbols = ui.window->property("outlineSymbols").toList();
+        QVERIFY(symbols.size() >= 2);
+        bool sawAlpha = false;
+        bool sawBeta = false;
+        for (const QVariant &item : symbols) {
+            const QString name = item.toMap().value("name").toString();
+            if (name == "alpha") sawAlpha = true;
+            if (name == "beta") sawBeta = true;
+        }
+        QVERIFY(sawAlpha);
+        QVERIFY(sawBeta);
+        // Breadcrumb includes file name and updates with cursor line.
+        QVERIFY(QMetaObject::invokeMethod(ui.window, "refreshBreadcrumb"));
+        QCoreApplication::processEvents();
+        const QString crumb = ui.window->property("breadcrumb").toString();
+        QVERIFY(crumb.contains("main.nox"));
+        ui.backend.gotoLine(4, 1);
+        QCoreApplication::processEvents();
+        QVERIFY(QMetaObject::invokeMethod(ui.window, "refreshBreadcrumb"));
+        QCoreApplication::processEvents();
+        const QString crumb2 = ui.window->property("breadcrumb").toString();
+        QVERIFY(crumb2.contains("alpha"));
+    }
+
     void editorFindReplaceBarAndProjectPreview() {
         EditorUi ui;
         QVERIFY(ui.ready());

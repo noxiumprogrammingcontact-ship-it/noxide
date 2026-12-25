@@ -50,6 +50,8 @@ ApplicationWindow {
     property var replacePreviewRows: []
     property bool replacePreviewOpen: false
     property var paletteResults: []
+    property var outlineSymbols: []
+    property string breadcrumb: ""
 
     function showPalette(prefix) {
         paletteOpen = true
@@ -172,6 +174,32 @@ ApplicationWindow {
             backend.gotoLine(item.line, item.column)
             closePalette()
         }
+    }
+
+    function refreshOutline() {
+        outlineSymbols = backend.documentSymbols()
+        refreshBreadcrumb()
+    }
+
+    function refreshBreadcrumb() {
+        breadcrumb = breadcrumbText()
+    }
+
+    function breadcrumbText() {
+        if (backend.currentFile === "")
+            return backend.currentDocumentTitle
+        const root = backend.projectRoot
+        let rel = backend.currentFile
+        if (root !== "" && rel.startsWith(root + "/"))
+            rel = rel.substring(root.length + 1)
+        const symbols = outlineSymbols
+        let current = ""
+        const line = backend.lineColumn().line || 1
+        for (let i = 0; i < symbols.length; ++i) {
+            if (symbols[i].line <= line)
+                current = symbols[i].parent === "" ? symbols[i].name : symbols[i].parent + "." + symbols[i].name
+        }
+        return current === "" ? rel : rel + "  ›  " + current
     }
 
     function saveCursorState() {
@@ -976,6 +1004,54 @@ ApplicationWindow {
                     opacity: 0.5
                     font.pixelSize: 11
                 }
+
+                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.colors.border || "#333" }
+
+                Label {
+                    text: qsTr("OUTLINE")
+                    color: theme.foreground
+                    font.bold: true
+                    font.pixelSize: 12
+                }
+                ListView {
+                    id: outlineList
+                    objectName: "outlineList"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(180, Math.max(60, contentHeight))
+                    clip: true
+                    model: win.outlineSymbols
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                    delegate: Rectangle {
+                        required property var modelData
+                        width: outlineList.width
+                        height: 22
+                        color: outlineMouse.containsMouse ? theme.colors.selection : "transparent"
+                        Label {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 4 + (modelData.parent === "" ? 0 : 12)
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: (modelData.kind === "struct" ? "◇ " : modelData.kind === "field" ? "· " : "ƒ ") + modelData.name
+                            color: theme.foreground
+                            font.family: "monospace"
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
+                        }
+                        MouseArea {
+                            id: outlineMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onClicked: backend.gotoLine(modelData.line, modelData.column)
+                        }
+                    }
+                }
+                Label {
+                    visible: win.outlineSymbols.length === 0
+                    text: qsTr("No symbols")
+                    color: theme.foreground
+                    opacity: 0.5
+                    font.pixelSize: 11
+                }
             }
             ColumnLayout {
                 visible: win.sidebarMode === "search"
@@ -1369,9 +1445,26 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 color: theme.background
                 clip: true
-                GridLayout {
+                ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: 6
+                    spacing: 4
+
+                    Label {
+                        id: breadcrumbs
+                        objectName: "breadcrumbs"
+                        Layout.fillWidth: true
+                        text: win.breadcrumb
+                        color: theme.foreground
+                        opacity: 0.75
+                        font.family: "monospace"
+                        font.pixelSize: 11
+                        elide: Text.ElideMiddle
+                    }
+
+                GridLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
                     columns: backend.splitEnabled && backend.splitOrientation !== "vertical" ? 2 : 1
                     columnSpacing: 6
                     rowSpacing: 6
@@ -1684,14 +1777,17 @@ ApplicationWindow {
                     target: backend
                     function onCurrentDocumentChanged() {
                         win.syncEditorFromBackend()
+                        win.refreshOutline()
                     }
                     function onEditorTextChanged() {
                         if (editor.text !== backend.editorText)
                             win.syncEditorFromBackend()
+                        win.refreshOutline()
                     }
                     function onCursorStateChanged() {
                         if (!syncingEditor)
                             win.applyCursorFromBackend()
+                        win.refreshBreadcrumb()
                     }
                     function onSplitChanged() {
                         win.syncSplitEditorFromBackend()
@@ -1704,6 +1800,7 @@ ApplicationWindow {
                         if (backend.splitEnabled && !win.syncingSplit)
                             win.applySplitCursorFromBackend()
                     }
+                }
                 }
             }
 

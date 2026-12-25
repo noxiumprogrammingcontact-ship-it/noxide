@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Noxide IDE
+Comment=VS Code-style Noxium IDE
+Exec=noxide %f
+Icon=noxide
+Terminal=false
+Categories=Development;IDE;
+StartupWMClass=noxide

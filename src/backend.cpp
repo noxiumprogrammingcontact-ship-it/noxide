@@ -1,0 +1,510 @@
+#include "backend.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QSaveFile>
+#include <QTextStream>
+#include <QSyntaxHighlighter>
+#include <QTextCharFormat>
+#include <QRegularExpression>
+#include <QQuickTextDocument>
+
+namespace {
+class NoxiumHighlighter final : public QSyntaxHighlighter {
+public:
+    explicit NoxiumHighlighter(QTextDocument *document) : QSyntaxHighlighter(document) {}
+
+protected:
+    void highlightBlock(const QString &text) override {
+        const QColor comment("#565f89");
+        const QColor keyword("#bb9af7");
+        const QColor string("#9ece6a");
+        const QColor number("#ff9e64");
+        const QColor function("#7dcfff");
+        const QColor builtin("#73daca");
+        const QColor type("#e0af68");
+        auto paint = [this, &text](const QRegularExpression &expression, const QColor &color) {
+            QTextCharFormat format;
+            format.setForeground(color);
+            auto match = expression.globalMatch(text);
+            while (match.hasNext()) {
+                const auto item = match.next();
+                setFormat(item.capturedStart(), item.capturedLength(), format);
+            }
+        };
+        paint(QRegularExpression(R"(\b(?:owner|import|use|bring|struct|function|f|fn|fnc|paras|params|takes|return|returns|gives|type|except|none|if|else|elif|otherwise|for|each|in|while|run|var|let|set|to|attempt|try|handle|catch|rescue|throw|fail|const|types|break|continue|and|or|not|is|yes|no|nothing|define|problem|means|fix|end)\b)"), keyword);
+        paint(QRegularExpression(R"(\b(?:c|all|io|text|math|memory|time|characters|convert|data|net|microservices|services|quantum|sentinel|forge|nexus|pulse|vault|cosmos|vision|neural|genesis|printf|print|println|show|say|ask|show_line|show_text|read_line|read_text_file|write_text_file|append_text_file|file_exists|format_text|length_of_text|join_text|split_text|trim_text|find_text|replace_text|make_uppercase|make_lowercase|text_contains|square_root_of|power_of|absolute_value|round_down|round_up|smallest_of|largest_of|to_whole_number|to_number|to_text|number_to_text|text_to_number|random_number|random_up_to|current_time_text|current_timestamp|sleep_for_milliseconds|is_letter|is_digit|is_space|length_of|append_to_list|keys_of|values_of|has_key|contains_item|range_from_to|make_json|read_json|text_to_json|microservice|service_route|service_start|service_info|service_health|quantum_workers|quantum_range|vault_set|vault_get|pulse_log|pulse_metric|http_server|http_start|http_stop|http_get|http_post|http_put|http_delete|http_json|http_status|safe_hash|constant_time_equal|safe_path|change_to|can_change_to|type_of)\b)"), builtin);
+        paint(QRegularExpression(R"(\b(?:[0-9]+(?:\.[0-9]+)?)\b)"), number);
+        paint(QRegularExpression(R"(\b(?:int|str|string|text|bool|boolean|float|number|list|array|map|object|dict|any|nil|none|true|false|yes|no|True|False|None)\b)"), type);
+        paint(QRegularExpression(R"(\b[A-Z][A-Za-z0-9_]*\b)"), type);
+        paint(QRegularExpression(R"(\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\())"), function);
+        paint(QRegularExpression(R"((//|#).*$)"), comment);
+        // Strings are applied last so grammar words inside strings remain
+        // string-colored instead of being mistaken for keywords or built-ins.
+        paint(QRegularExpression(R"("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"), string);
+    }
+};
+
+bool isPristineBlank(const Document &document) {
+    return document.isUntitled() && document.text().isEmpty() && document.savedText().isEmpty()
+        && !document.canUndo() && !document.canRedo() && document.cursorPosition() == 0
+        && document.selectionStart() == 0 && document.selectionEnd() == 0
+        && document.scrollX() == 0 && document.scrollY() == 0;
+}
+}
+
+Backend::Backend(QObject *parent) : QObject(parent) {
+    refreshProject();
+    m_documents.append(Document(m_nextDocumentId++, QString(), tr("Untitled %1").arg(m_nextUntitledNumber++), QString()));
+    m_currentIndex = 0;
+}
+
+Document *Backend::currentDocument() {
+    if (m_currentIndex < 0 || m_currentIndex >= m_documents.size())
+        return nullptr;
+    return &m_documents[m_currentIndex];
+}
+
+const Document *Backend::currentDocument() const {
+    if (m_currentIndex < 0 || m_currentIndex >= m_documents.size())
+        return nullptr;
+    return &m_documents[m_currentIndex];
+}
+
+QString Backend::currentFile() const {
+    const Document *document = currentDocument();
+    return document ? document->filePath() : QString();
+}
+
+QString Backend::editorText() const {
+    const Document *document = currentDocument();
+    return document ? document->text() : QString();
+}
+
+QStringList Backend::openFiles() const {
+    QStringList paths;
+    for (const Document &document : m_documents)
+        if (!document.isUntitled())
+            paths << document.filePath();
+    return paths;
+}
+
+bool Backend::dirty() const {
+    const Document *document = currentDocument();
+    return document && document->dirty();
+}
+
+int Backend::currentDocumentId() const {
+    const Document *document = currentDocument();
+    return document ? document->id() : -1;
+}
+
+QString Backend::currentDocumentTitle() const {
+    const Document *document = currentDocument();
+    return document ? document->title() : QString();
+}
+
+QVariantList Backend::documents() const {
+    QVariantList list;
+    for (const Document &document : m_documents) {
+        QVariantMap summary;
+        summary.insert("id", document.id());
+        summary.insert("path", document.filePath());
+        summary.insert("title", document.title());
+        summary.insert("dirty", document.dirty());
+        list.append(summary);
+    }
+    return list;
+}
+
+int Backend::cursorPosition() const {
+    const Document *document = currentDocument();
+    return document ? document->cursorPosition() : 0;
+}
+
+int Backend::selectionStart() const {
+    const Document *document = currentDocument();
+    return document ? document->selectionStart() : 0;
+}
+
+int Backend::selectionEnd() const {
+    const Document *document = currentDocument();
+    return document ? document->selectionEnd() : 0;
+}
+
+qreal Backend::scrollX() const {
+    const Document *document = currentDocument();
+    return document ? document->scrollX() : 0;
+}
+
+qreal Backend::scrollY() const {
+    const Document *document = currentDocument();
+    return document ? document->scrollY() : 0;
+}
+
+bool Backend::canUndo() const {
+    const Document *document = currentDocument();
+    return document && document->canUndo();
+}
+
+bool Backend::canRedo() const {
+    const Document *document = currentDocument();
+    return document && document->canRedo();
+}
+
+Backend::ViewState Backend::viewState() const {
+    ViewState state;
+    const Document *document = currentDocument();
+    if (!document)
+        return state;
+    state.id = document->id();
+    state.file = document->filePath();
+    state.title = document->title();
+    state.text = document->text();
+    state.dirty = document->dirty();
+    state.cursorPosition = document->cursorPosition();
+    state.selectionStart = document->selectionStart();
+    state.selectionEnd = document->selectionEnd();
+    state.scrollX = document->scrollX();
+    state.scrollY = document->scrollY();
+    state.canUndo = document->canUndo();
+    state.canRedo = document->canRedo();
+    return state;
+}
+
+void Backend::emitViewChanges(const ViewState &before) {
+    const ViewState now = viewState();
+    if (before.id != now.id || before.title != now.title)
+        emit currentDocumentChanged();
+    if (before.file != now.file)
+        emit currentFileChanged();
+    if (before.text != now.text)
+        emit editorTextChanged();
+    if (before.dirty != now.dirty) {
+        emit dirtyChanged();
+    }
+    if (before.id != now.id || before.title != now.title || before.file != now.file
+        || before.dirty != now.dirty)
+        emit documentsChanged();
+    if (before.id != now.id || before.cursorPosition != now.cursorPosition
+        || before.selectionStart != now.selectionStart || before.selectionEnd != now.selectionEnd
+        || before.scrollX != now.scrollX || before.scrollY != now.scrollY)
+        emit cursorStateChanged();
+    if (before.id != now.id || before.canUndo != now.canUndo || before.canRedo != now.canRedo)
+        emit historyChanged();
+}
+
+int Backend::indexOfDocument(int id) const {
+    for (int i = 0; i < m_documents.size(); ++i)
+        if (m_documents[i].id() == id)
+            return i;
+    return -1;
+}
+
+int Backend::indexOfPath(const QString &absolutePath) const {
+    for (int i = 0; i < m_documents.size(); ++i)
+        if (!m_documents[i].isUntitled() && m_documents[i].filePath() == absolutePath)
+            return i;
+    return -1;
+}
+
+void Backend::activateIndex(int index) {
+    if (index < 0 || index >= m_documents.size() || index == m_currentIndex)
+        return;
+    const ViewState before = viewState();
+    m_currentIndex = index;
+    emitViewChanges(before);
+}
+
+void Backend::setOutput(const QString &text) {
+    if (m_output == text)
+        return;
+    m_output = text;
+    emit outputChanged();
+}
+
+void Backend::updateProjectRoot(const QString &path) {
+    QFileInfo info(path);
+    QString root = info.isDir() ? info.absoluteFilePath() : info.absolutePath();
+    QDir cursor(root);
+    while (!cursor.isRoot() && !QFileInfo::exists(cursor.filePath("nox.toml")))
+        cursor.cdUp();
+    const QString next = QFileInfo::exists(cursor.filePath("nox.toml")) ? cursor.absolutePath() : root;
+    if (m_projectRoot == next)
+        return;
+    m_projectRoot = next;
+    emit projectRootChanged();
+}
+
+void Backend::refreshProject() {
+    QDir root(m_projectRoot.isEmpty() ? QDir::currentPath() : m_projectRoot);
+    if (QFileInfo::exists(root.filePath("nox.toml")))
+        m_projectRoot = root.absolutePath();
+    QStringList files;
+    const QStringList found = root.entryList({"*.nox", "nox.toml"}, QDir::Files, QDir::Name);
+    for (const QString &file : found)
+        files << root.filePath(file);
+    if (m_projectFiles != files) {
+        m_projectFiles = files;
+        emit projectFilesChanged();
+    }
+}
+
+void Backend::openFile(const QString &path) {
+    const QString absolute = QFileInfo(path).absoluteFilePath();
+    const int existing = indexOfPath(absolute);
+    if (existing >= 0) {
+        updateProjectRoot(absolute);
+        refreshProject();
+        activateIndex(existing);
+        return;
+    }
+    QFile file(absolute);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        setOutput(tr("Could not open %1").arg(absolute));
+        return;
+    }
+    const QString text = QString::fromUtf8(file.readAll());
+    updateProjectRoot(absolute);
+
+    const ViewState before = viewState();
+    const QStringList oldOpen = openFiles();
+    if (m_documents.size() == 1 && isPristineBlank(m_documents.first())) {
+        // The untouched startup tab becomes the opened file instead of
+        // leaving a stray empty tab beside it.
+        m_documents[0] = Document(m_nextDocumentId++, absolute, QString(), text);
+        m_currentIndex = 0;
+    } else {
+        m_documents.append(Document(m_nextDocumentId++, absolute, QString(), text));
+        m_currentIndex = m_documents.size() - 1;
+    }
+    emit documentsChanged();
+    if (oldOpen != openFiles())
+        emit openFilesChanged();
+    emitViewChanges(before);
+    refreshProject();
+}
+
+void Backend::newFile() {
+    m_documents.append(Document(m_nextDocumentId++, QString(), tr("Untitled %1").arg(m_nextUntitledNumber++), QString()));
+    emit documentsChanged();
+    activateIndex(m_documents.size() - 1);
+}
+
+void Backend::activateDocument(int id) {
+    const int index = indexOfDocument(id);
+    if (index < 0)
+        return;
+    const Document &document = m_documents[index];
+    if (!document.isUntitled()) {
+        updateProjectRoot(document.filePath());
+        refreshProject();
+    }
+    activateIndex(index);
+}
+
+void Backend::setEditorText(const QString &text) {
+    Document *document = currentDocument();
+    if (!document) {
+        newFile();
+        document = currentDocument();
+    }
+    if (!document)
+        return;
+    const ViewState before = viewState();
+    if (document->setText(text))
+        emitViewChanges(before);
+}
+
+void Backend::setCursorState(int cursorPosition, int selectionStart, int selectionEnd) {
+    if (Document *document = currentDocument())
+        document->setCursor(cursorPosition, selectionStart, selectionEnd);
+}
+
+void Backend::setScrollState(qreal x, qreal y) {
+    if (Document *document = currentDocument())
+        document->setScroll(x, y);
+}
+
+void Backend::undo() {
+    Document *document = currentDocument();
+    if (!document)
+        return;
+    const ViewState before = viewState();
+    if (document->undo())
+        emitViewChanges(before);
+}
+
+void Backend::redo() {
+    Document *document = currentDocument();
+    if (!document)
+        return;
+    const ViewState before = viewState();
+    if (document->redo())
+        emitViewChanges(before);
+}
+
+bool Backend::writeDocument(const Document &document, const QString &path) {
+    QSaveFile file(path);
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        setOutput(tr("Could not save %1").arg(path));
+        return false;
+    }
+    const QByteArray bytes = document.text().toUtf8();
+    if (file.write(bytes) != bytes.size()) {
+        file.cancelWriting();
+        setOutput(tr("Save failed: %1").arg(path));
+        return false;
+    }
+    if (!file.commit()) {
+        setOutput(tr("Save failed: %1").arg(path));
+        return false;
+    }
+    return true;
+}
+
+bool Backend::saveDocument(Document &document) {
+    if (document.isUntitled()) {
+        setOutput(tr("This file has no path yet."));
+        return false;
+    }
+    const QString path = document.filePath();
+    if (!writeDocument(document, path))
+        return false;
+    const ViewState before = viewState();
+    document.markSaved();
+    emitViewChanges(before);
+    setOutput(tr("Saved %1").arg(path));
+    return true;
+}
+
+void Backend::saveFile() {
+    Document *document = currentDocument();
+    if (!document)
+        return;
+    saveDocument(*document);
+}
+
+bool Backend::saveFileAs(const QString &path) {
+    const QString absolute = QFileInfo(path).absoluteFilePath();
+    Document *document = currentDocument();
+    if (!document) {
+        newFile();
+        document = currentDocument();
+    }
+    if (!document)
+        return false;
+    for (const Document &other : m_documents) {
+        if (&other != document && !other.isUntitled() && other.filePath() == absolute) {
+            setOutput(tr("Another tab already has %1 open.").arg(absolute));
+            return false;
+        }
+    }
+    if (!writeDocument(*document, absolute))
+        return false;
+    const ViewState before = viewState();
+    const QStringList oldOpen = openFiles();
+    document->setFilePath(absolute);
+    document->markSaved();
+    updateProjectRoot(absolute);
+    emitViewChanges(before);
+    if (oldOpen != openFiles())
+        emit openFilesChanged();
+    refreshProject();
+    setOutput(tr("Saved %1").arg(absolute));
+    return true;
+}
+
+void Backend::closeDocument(int id) {
+    const int index = indexOfDocument(id);
+    if (index < 0)
+        return;
+    const ViewState before = viewState();
+    const QStringList oldOpen = openFiles();
+    const bool wasCurrent = index == m_currentIndex;
+    m_documents.removeAt(index);
+    if (m_documents.isEmpty()) {
+        m_currentIndex = -1;
+    } else if (wasCurrent) {
+        m_currentIndex = qMin(index, m_documents.size() - 1);
+    } else if (index < m_currentIndex) {
+        --m_currentIndex;
+    }
+    emit documentsChanged();
+    if (oldOpen != openFiles())
+        emit openFilesChanged();
+    emitViewChanges(before);
+}
+
+void Backend::closeFile(const QString &path) {
+    if (path.isEmpty()) {
+        if (Document *document = currentDocument(); document && document->isUntitled())
+            closeDocument(document->id());
+        return;
+    }
+    const int index = indexOfPath(QFileInfo(path).absoluteFilePath());
+    if (index >= 0)
+        closeDocument(m_documents[index].id());
+}
+
+void Backend::finishProcess(int exitCode, QProcess::ExitStatus status) {
+    if (!m_process)
+        return;
+    const QString text = QString::fromUtf8(m_process->readAllStandardOutput())
+                       + QString::fromUtf8(m_process->readAllStandardError());
+    setOutput(text + tr("\n\nProcess finished with exit code %1.").arg(exitCode));
+    if (status == QProcess::CrashExit)
+        setOutput(m_output + tr("\nProcess crashed."));
+    m_process->deleteLater();
+    m_process = nullptr;
+}
+
+void Backend::runNoxium(const QString &action) {
+    Document *document = currentDocument();
+    if (action != "manifest") {
+        if (!document || document->isUntitled()) {
+            setOutput(tr("Save the file before running Noxium."));
+            return;
+        }
+        if (document->dirty())
+            saveFile();
+    }
+    if (m_process) {
+        setOutput(tr("A Noxium command is already running."));
+        return;
+    }
+    const QString currentPath = document ? document->filePath() : QString();
+    QStringList args;
+    if (action == "build")
+        args << "build" << currentPath << "-o" << QFileInfo(currentPath).path() + "/" + QFileInfo(currentPath).completeBaseName();
+    else if (action == "manifest")
+        args << "manifest";
+    else
+        args << action << currentPath;
+    m_process = new QProcess(this);
+    m_process->setWorkingDirectory(m_projectRoot.isEmpty() ? QDir::currentPath() : m_projectRoot);
+    connect(m_process, &QProcess::finished, this, &Backend::finishProcess);
+    setOutput(tr("Running: noxium %1").arg(args.join(' ')));
+    m_process->start("noxium", args);
+}
+
+void Backend::command(const QString &name) {
+    if (name == "save") saveFile();
+    else if (name == "new") newFile();
+    else if (name == "undo") undo();
+    else if (name == "redo") redo();
+    else if (name == "run" || name == "check" || name == "test" || name == "build" || name == "manifest")
+        runNoxium(name);
+}
+
+void Backend::attachSyntaxHighlighter(QObject *document) {
+    auto *quickDocument = qobject_cast<QQuickTextDocument *>(document);
+    if (!quickDocument || !quickDocument->textDocument())
+        return;
+    if (m_highlighter)
+        m_highlighter->deleteLater();
+    m_highlighter = new NoxiumHighlighter(quickDocument->textDocument());
+    m_highlighter->rehighlight();
+}

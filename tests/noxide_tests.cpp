@@ -1,0 +1,670 @@
+#include <QtTest>
+#include <QTemporaryDir>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QWheelEvent>
+
+#include "backend.h"
+#include "theme.h"
+
+class NoxideIdeTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void backendStartsEmpty() {
+        Backend backend;
+        QVERIFY(backend.currentFile().isEmpty());
+        QVERIFY(backend.editorText().isEmpty());
+    }
+
+    void backendOpensAndEditsFile() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("main.nox");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("owner main\n");
+        file.close();
+
+        Backend backend;
+        backend.openFile(path);
+        QCOMPARE(backend.currentFile(), QFileInfo(path).absoluteFilePath());
+        QCOMPARE(backend.editorText(), QString("owner main\n"));
+        backend.setEditorText("owner main\n\nmain()\n");
+        QVERIFY(backend.dirty());
+        backend.saveFile();
+        QVERIFY(!backend.dirty());
+        QFile saved(path);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(saved.readAll()), QString("owner main\n\nmain()\n"));
+    }
+
+    void projectFilesAreDiscovered() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkdir("project"));
+        const QString root = dir.filePath("project");
+        QVERIFY(writeFile(root + "/nox.toml", "[package]\nname = \"demo\"\n"));
+        QVERIFY(writeFile(root + "/main.nox", "main()\n"));
+        Backend backend;
+        backend.openFile(root + "/main.nox");
+        QVERIFY(backend.projectFiles().contains(root + "/main.nox"));
+        QVERIFY(backend.projectFiles().contains(root + "/nox.toml"));
+    }
+
+    void documentsKeepIndependentTextAndDirtyState() {
+        QTemporaryDir dir;
+        const QString a = dir.filePath("a.nox");
+        const QString b = dir.filePath("b.nox");
+        QVERIFY(writeFile(a, "alpha\n"));
+        QVERIFY(writeFile(b, "beta\n"));
+
+        Backend backend;
+        QCOMPARE(backend.documents().size(), 1);
+        backend.openFile(a);
+        const int idA = backend.currentDocumentId();
+        QCOMPARE(backend.currentFile(), QFileInfo(a).absoluteFilePath());
+        QCOMPARE(backend.documents().size(), 1);
+        QCOMPARE(backend.editorText(), QString("alpha\n"));
+        QVERIFY(!backend.dirty());
+
+        backend.openFile(b);
+        const int idB = backend.currentDocumentId();
+        QVERIFY(idA != idB);
+        QCOMPARE(backend.documents().size(), 2);
+        backend.setEditorText("beta changed\n");
+        QVERIFY(backend.dirty());
+
+        // Clicking an already-open file switches to its tab instead of
+        // reloading it or replacing the current tab.
+        backend.openFile(a);
+        QCOMPARE(backend.currentDocumentId(), idA);
+        QCOMPARE(backend.editorText(), QString("alpha\n"));
+        QVERIFY(!backend.dirty());
+        backend.setEditorText("alpha changed\n");
+        QVERIFY(backend.dirty());
+
+        backend.activateDocument(idB);
+        QCOMPARE(backend.currentDocumentId(), idB);
+        QCOMPARE(backend.editorText(), QString("beta changed\n"));
+        QVERIFY(backend.dirty());
+        backend.activateDocument(idA);
+        QCOMPARE(backend.currentDocumentId(), idA);
+        QCOMPARE(backend.editorText(), QString("alpha changed\n"));
+        QVERIFY(backend.dirty());
+        QCOMPARE(backend.openFiles().size(), 2);
+        QVERIFY(backend.openFiles().contains(QFileInfo(a).absoluteFilePath()));
+        QVERIFY(backend.openFiles().contains(QFileInfo(b).absoluteFilePath()));
+    }
+
+    void reopeningOpenFileKeepsUnsavedEdits() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("main.nox");
+        QVERIFY(writeFile(path, "original\n"));
+
+        Backend backend;
+        backend.openFile(path);
+        const int id = backend.currentDocumentId();
+        backend.setEditorText("unsaved\n");
+        QVERIFY(backend.dirty());
+        backend.openFile(path);
+        QCOMPARE(backend.currentDocumentId(), id);
+        QCOMPARE(backend.editorText(), QString("unsaved\n"));
+        QVERIFY(backend.dirty());
+        QCOMPARE(backend.documents().size(), 1);
+
+        QFile onDisk(path);
+        QVERIFY(onDisk.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(onDisk.readAll()), QString("original\n"));
+    }
+
+    void perDocumentUndoRedoAndDirtyTrackSavedText() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("main.nox");
+        QVERIFY(writeFile(path, "one\n"));
+
+        Backend backend;
+        backend.openFile(path);
+        QVERIFY(!backend.canUndo());
+        QVERIFY(!backend.canRedo());
+        backend.setEditorText("one\ntwo\n");
+        QVERIFY(backend.canUndo());
+        QVERIFY(!backend.canRedo());
+        QVERIFY(backend.dirty());
+        backend.setEditorText("one\ntwo\nthree\n");
+
+        backend.undo();
+        QCOMPARE(backend.editorText(), QString("one\ntwo\n"));
+        QVERIFY(backend.dirty());
+        backend.undo();
+        QCOMPARE(backend.editorText(), QString("one\n"));
+        QVERIFY(!backend.dirty());
+        QVERIFY(!backend.canUndo());
+        QVERIFY(backend.canRedo());
+
+        backend.redo();
+        QCOMPARE(backend.editorText(), QString("one\ntwo\n"));
+        QVERIFY(backend.dirty());
+        backend.saveFile();
+        QVERIFY(!backend.dirty());
+        QFile saved(path);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(saved.readAll()), QString("one\ntwo\n"));
+
+        // Undoing back to the text on disk makes the tab clean again.
+        backend.setEditorText("edited\n");
+        QVERIFY(backend.dirty());
+        backend.undo();
+        QCOMPARE(backend.editorText(), QString("one\ntwo\n"));
+        QVERIFY(!backend.dirty());
+        QVERIFY(backend.canRedo());
+
+        // A new edit after an undo discards the abandoned redo branch.
+        backend.setEditorText("fresh\n");
+        QVERIFY(!backend.canRedo());
+        backend.undo();
+        QCOMPARE(backend.editorText(), QString("one\ntwo\n"));
+        QVERIFY(!backend.dirty());
+        backend.undo();
+        QCOMPARE(backend.editorText(), QString("one\n"));
+        QVERIFY(backend.canRedo());
+    }
+
+    void perDocumentUndoStackIsPreservedAcrossTabs() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("main.nox");
+        QVERIFY(writeFile(path, "alpha\n"));
+
+        Backend backend;
+        backend.openFile(path);
+        const int idA = backend.currentDocumentId();
+        backend.setEditorText("alpha one\n");
+        backend.setEditorText("alpha two\n");
+        backend.newFile();
+        const int idB = backend.currentDocumentId();
+        QVERIFY(idB != idA);
+        QVERIFY(backend.currentFile().isEmpty());
+        QVERIFY(!backend.dirty());
+        backend.setEditorText("draft one");
+        backend.setEditorText("draft two");
+
+        backend.activateDocument(idA);
+        QCOMPARE(backend.editorText(), QString("alpha two\n"));
+        backend.undo();
+        QCOMPARE(backend.editorText(), QString("alpha one\n"));
+        QVERIFY(backend.dirty());
+        backend.undo();
+        QCOMPARE(backend.editorText(), QString("alpha\n"));
+        QVERIFY(!backend.dirty());
+        QVERIFY(backend.canRedo());
+
+        backend.activateDocument(idB);
+        QCOMPARE(backend.editorText(), QString("draft two"));
+        QVERIFY(backend.canUndo());
+        backend.undo();
+        QCOMPARE(backend.editorText(), QString("draft one"));
+        backend.undo();
+        QCOMPARE(backend.editorText(), QString());
+        QVERIFY(!backend.dirty());
+        QVERIFY(!backend.canUndo());
+    }
+
+    void cursorSelectionAndScrollArePerDocument() {
+        QTemporaryDir dir;
+        const QString a = dir.filePath("a.nox");
+        const QString b = dir.filePath("b.nox");
+        QVERIFY(writeFile(a, "abcdef\n"));
+        QVERIFY(writeFile(b, "ghijkl\n"));
+
+        Backend backend;
+        backend.openFile(a);
+        const int idA = backend.currentDocumentId();
+        backend.setCursorState(3, 1, 4);
+        backend.setScrollState(12, 34);
+        QCOMPARE(backend.cursorPosition(), 3);
+        QCOMPARE(backend.selectionStart(), 1);
+        QCOMPARE(backend.selectionEnd(), 4);
+        QCOMPARE(backend.scrollX(), 12.0);
+        QCOMPARE(backend.scrollY(), 34.0);
+
+        backend.openFile(b);
+        const int idB = backend.currentDocumentId();
+        QCOMPARE(backend.cursorPosition(), 0);
+        QCOMPARE(backend.selectionStart(), 0);
+        QCOMPARE(backend.selectionEnd(), 0);
+        QCOMPARE(backend.scrollX(), 0.0);
+        QCOMPARE(backend.scrollY(), 0.0);
+        backend.setCursorState(2, 2, 2);
+
+        backend.activateDocument(idA);
+        QCOMPARE(backend.cursorPosition(), 3);
+        QCOMPARE(backend.selectionStart(), 1);
+        QCOMPARE(backend.selectionEnd(), 4);
+        QCOMPARE(backend.scrollX(), 12.0);
+        QCOMPARE(backend.scrollY(), 34.0);
+        backend.activateDocument(idB);
+        QCOMPARE(backend.cursorPosition(), 2);
+        QCOMPARE(backend.selectionStart(), 2);
+        QCOMPARE(backend.selectionEnd(), 2);
+    }
+
+    void closeAndSaveAsManageTabs() {
+        QTemporaryDir dir;
+        const QString a = dir.filePath("a.nox");
+        QVERIFY(writeFile(a, "alpha\n"));
+
+        Backend backend;
+        backend.openFile(a);
+        const int idA = backend.currentDocumentId();
+        backend.setEditorText("unsaved alpha\n");
+        backend.newFile();
+        const int idB = backend.currentDocumentId();
+        QVERIFY(idB != idA);
+        backend.setEditorText("new draft");
+
+        // Closing a background tab keeps the current document untouched.
+        backend.closeFile(a);
+        QCOMPARE(backend.documents().size(), 1);
+        QCOMPARE(backend.currentDocumentId(), idB);
+        QCOMPARE(backend.editorText(), QString("new draft"));
+        QVERIFY(backend.dirty());
+
+        const QString target = dir.filePath("draft.nox");
+        QVERIFY(backend.saveFileAs(target));
+        QCOMPARE(backend.currentFile(), QFileInfo(target).absoluteFilePath());
+        QCOMPARE(backend.currentDocumentTitle(), QString("draft.nox"));
+        QVERIFY(!backend.dirty());
+        QVERIFY(backend.openFiles().contains(QFileInfo(target).absoluteFilePath()));
+        QFile saved(target);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(saved.readAll()), QString("new draft"));
+
+        backend.closeDocument(idB);
+        QCOMPARE(backend.documents().size(), 0);
+        QCOMPARE(backend.currentDocumentId(), -1);
+        QVERIFY(backend.currentFile().isEmpty());
+        QVERIFY(backend.editorText().isEmpty());
+        QVERIFY(!backend.dirty());
+    }
+
+    void editorPairsBracesWithShift() {
+        EditorUi ui;
+        QVERIFY(ui.ready());
+        const QString prefix = "f\"main\" paras() ";
+        setEditor(ui, prefix, prefix.size());
+        tapKey(ui.window, Qt::Key_BraceLeft, Qt::ShiftModifier, "{");
+        QCOMPARE(editorText(ui), prefix + "{}");
+        QCOMPARE(editorCursor(ui), prefix.size() + 1);
+        QCOMPARE(ui.backend.editorText(), prefix + "{}");
+        QVERIFY(ui.backend.dirty());
+    }
+
+    void editorSkipsTypedClosingBrace() {
+        EditorUi ui;
+        QVERIFY(ui.ready());
+        const QString text = "f\"main\" paras() {}";
+        setEditor(ui, text, text.size() - 1);
+        tapKey(ui.window, Qt::Key_BraceRight, Qt::ShiftModifier, "}");
+        QCOMPARE(editorText(ui), text);
+        QCOMPARE(editorCursor(ui), text.size());
+    }
+
+    void editorExpandsBracedBlockAndJumpsToCloser() {
+        EditorUi ui;
+        QVERIFY(ui.ready());
+        const QString text = "f\"main\" paras() {}";
+        setEditor(ui, text, text.size() - 1);
+        tapKey(ui.window, Qt::Key_Return, Qt::NoModifier, "\r");
+        const QString expanded = "f\"main\" paras() {\n    \n}";
+        QCOMPARE(editorText(ui), expanded);
+        QCOMPARE(ui.backend.editorText(), expanded);
+        const int middleLineEnd = expanded.indexOf("\n    \n") + 5;
+        QCOMPARE(editorCursor(ui), middleLineEnd);
+
+        // Typing a closer on the empty indented line uses the closer already
+        // on the following line instead of inserting a duplicate.
+        tapKey(ui.window, Qt::Key_BraceRight, Qt::ShiftModifier, "}");
+        QCOMPARE(editorText(ui), expanded);
+        QCOMPARE(ui.backend.editorText(), expanded);
+        QCOMPARE(editorCursor(ui), expanded.lastIndexOf("}"));
+    }
+
+    void editorIndentsNestedBlocksAndDedents() {
+        EditorUi ui;
+        QVERIFY(ui.ready());
+        const QString prefix = "    f\"inner\" paras() ";
+        setEditor(ui, prefix, prefix.size());
+        tapKey(ui.window, Qt::Key_BraceLeft, Qt::ShiftModifier, "{");
+        QCOMPARE(editorText(ui), prefix + "{}");
+        tapKey(ui.window, Qt::Key_Return, Qt::NoModifier, "\r");
+        const QString expanded = "    f\"inner\" paras() {\n        \n    }";
+        QCOMPARE(editorText(ui), expanded);
+        QCOMPARE(editorCursor(ui), expanded.indexOf("\n") + 1 + 8);
+
+        // Backspace at indentation removes one four-space level.
+        tapKey(ui.window, Qt::Key_Backspace, Qt::NoModifier, "\b");
+        const QString dedented = "    f\"inner\" paras() {\n    \n    }";
+        QCOMPARE(editorText(ui), dedented);
+        QCOMPARE(editorCursor(ui), dedented.indexOf("\n") + 1 + 4);
+
+        tapKey(ui.window, Qt::Key_BraceRight, Qt::ShiftModifier, "}");
+        QCOMPARE(editorText(ui), dedented);
+        QCOMPARE(editorCursor(ui), dedented.lastIndexOf("}"));
+    }
+
+    void editorWrapsSelectionWithPair() {
+        EditorUi ui;
+        QVERIFY(ui.ready());
+        setEditor(ui, "value", 0);
+        QVERIFY(QMetaObject::invokeMethod(ui.editor, "select", Q_ARG(int, 0), Q_ARG(int, 5)));
+        QCoreApplication::processEvents();
+        QCOMPARE(ui.editor->property("selectedText").toString(), QString("value"));
+        tapKey(ui.window, Qt::Key_ParenLeft, Qt::ShiftModifier, "(");
+        QCOMPARE(editorText(ui), "(value)");
+        QCOMPARE(editorCursor(ui), 6);
+        QCOMPARE(ui.editor->property("selectedText").toString(), QString());
+        QCOMPARE(ui.backend.editorText(), QString("(value)"));
+    }
+
+    void editorPairsParensBracketsAndQuotes() {
+        EditorUi ui;
+        QVERIFY(ui.ready());
+        setEditor(ui, "", 0);
+        tapKey(ui.window, Qt::Key_ParenLeft, Qt::ShiftModifier, "(");
+        QCOMPARE(editorText(ui), "()");
+        QCOMPARE(editorCursor(ui), 1);
+        tapKey(ui.window, Qt::Key_ParenRight, Qt::ShiftModifier, ")");
+        QCOMPARE(editorText(ui), "()");
+        QCOMPARE(editorCursor(ui), 2);
+
+        setEditor(ui, "", 0);
+        tapKey(ui.window, Qt::Key_BracketLeft, Qt::NoModifier, "[");
+        QCOMPARE(editorText(ui), "[]");
+        QCOMPARE(editorCursor(ui), 1);
+
+        setEditor(ui, "", 0);
+        tapKey(ui.window, Qt::Key_QuoteDbl, Qt::ShiftModifier, "\"");
+        QCOMPARE(editorText(ui), "\"\"");
+        QCOMPARE(editorCursor(ui), 1);
+        tapKey(ui.window, Qt::Key_QuoteDbl, Qt::ShiftModifier, "\"");
+        QCOMPARE(editorText(ui), "\"\"");
+        QCOMPARE(editorCursor(ui), 2);
+    }
+
+    void editorScrollsVerticallyAndAlignsLineNumbers() {
+        EditorUi ui;
+        QVERIFY(ui.ready());
+        QStringList lines;
+        for (int i = 1; i <= 80; ++i)
+            lines << QString("line %1").arg(i);
+        const QString content = lines.join("\n");
+        setEditor(ui, content, 0);
+        QCoreApplication::processEvents();
+
+        auto *flick = ui.window->findChild<QQuickItem *>("editorScroll");
+        auto *gutter = ui.window->findChild<QQuickItem *>("lineNumbers");
+        QVERIFY(flick);
+        QVERIFY(gutter);
+        const qreal viewportHeight = flick->height();
+        QVERIFY(flick->property("contentHeight").toReal() > viewportHeight);
+        QCOMPARE(flick->property("contentY").toReal(), 0.0);
+        QCOMPARE(gutter->y(), 0.0);
+
+        const QPointF center = flick->mapToScene(QPointF(flick->width() / 2, flick->height() / 2));
+        sendWheel(ui.window, center, QPoint(0, -120), QPoint(0, -40));
+        QTest::qWait(450);
+        const qreal downY = flick->property("contentY").toReal();
+        QVERIFY(downY > 0);
+        QVERIFY(qAbs(gutter->y() + downY) < 0.5);
+
+        sendWheel(ui.window, center, QPoint(0, 120), QPoint(0, 40));
+        QTest::qWait(450);
+        const qreal upY = flick->property("contentY").toReal();
+        QVERIFY(upY < downY);
+        QVERIFY(qAbs(gutter->y() + upY) < 0.5);
+
+        // Moving the cursor past the viewport scrolls it into view.
+        ui.editor->setProperty("cursorPosition", content.size());
+        QCoreApplication::processEvents();
+        const qreal cursorY = flick->property("contentY").toReal();
+        QVERIFY(cursorY > upY);
+        const QRectF cursor = ui.editor->property("cursorRectangle").toRectF();
+        QVERIFY(cursor.y() >= cursorY - 0.5);
+        QVERIFY(cursor.y() + cursor.height() <= cursorY + viewportHeight + 0.5);
+        QVERIFY(qAbs(gutter->y() + cursorY) < 0.5);
+    }
+
+    void editorScrollsHorizontallyForLongLines() {
+        EditorUi ui;
+        QVERIFY(ui.ready());
+        const QString content = "var data = [" + QString(300, 'x') + "]";
+        setEditor(ui, content, 0);
+        QCoreApplication::processEvents();
+
+        auto *flick = ui.window->findChild<QQuickItem *>("editorScroll");
+        QVERIFY(flick);
+        QVERIFY(flick->property("contentWidth").toReal() > flick->width());
+
+        ui.editor->setProperty("cursorPosition", content.size());
+        QCoreApplication::processEvents();
+        const qreal cursorX = flick->property("contentX").toReal();
+        const QRectF cursor = ui.editor->property("cursorRectangle").toRectF();
+        QVERIFY(cursorX > 0);
+        QVERIFY(cursor.x() >= cursorX - 0.5);
+        QVERIFY(cursor.x() + cursor.width() <= cursorX + flick->width() + 0.5);
+    }
+
+    void editorDragSelectsTextInsteadOfFlicking() {
+        EditorUi ui;
+        QVERIFY(ui.ready());
+        const QString content = "alpha beta gamma\ndelta epsilon\n";
+        setEditor(ui, content, 0);
+        QCoreApplication::processEvents();
+
+        auto *flick = ui.window->findChild<QQuickItem *>("editorScroll");
+        QVERIFY(flick);
+        auto editorPoint = [&](int position) {
+            ui.editor->setProperty("cursorPosition", position);
+            QCoreApplication::processEvents();
+            const QRectF cursor = ui.editor->property("cursorRectangle").toRectF();
+            return ui.editor->mapToScene(QPointF(cursor.x() + cursor.width() / 2,
+                                                  cursor.y() + cursor.height() / 2)).toPoint();
+        };
+        const QPoint start = editorPoint(0);
+        const QPoint middle = editorPoint(5);
+        const QPoint end = editorPoint(10);
+        QTest::mousePress(ui.window, Qt::LeftButton, Qt::NoModifier, start);
+        QTest::mouseMove(ui.window, middle);
+        QTest::mouseMove(ui.window, end);
+        QTest::mouseRelease(ui.window, Qt::LeftButton, Qt::NoModifier, end);
+        QCoreApplication::processEvents();
+
+        QVERIFY(ui.editor->property("selectedText").toString().contains("alpha"));
+        QCOMPARE(flick->property("contentY").toReal(), 0.0);
+        QCOMPARE(flick->property("contentX").toReal(), 0.0);
+    }
+
+    void editorTabsPreserveTextCursorAndUndo() {
+        EditorUi ui;
+        QVERIFY(ui.ready());
+        const QString a = ui.dir.filePath("a.nox");
+        QVERIFY(writeFile(a, "alpha\n"));
+        ui.backend.openFile(a);
+        QCoreApplication::processEvents();
+        const int idA = ui.backend.currentDocumentId();
+        QCOMPARE(editorText(ui), QString("alpha\n"));
+
+        setEditor(ui, "alpha\nmore\n", 5);
+        QCOMPARE(editorText(ui), QString("alpha\nmore\n"));
+        QCOMPARE(ui.backend.cursorPosition(), 5);
+        QVERIFY(ui.backend.dirty());
+
+        ui.backend.newFile();
+        QCoreApplication::processEvents();
+        const int idB = ui.backend.currentDocumentId();
+        QVERIFY(idB != idA);
+        QCOMPARE(editorText(ui), QString());
+        QCOMPARE(editorCursor(ui), 0);
+        setEditor(ui, "draft", 5);
+        QCOMPARE(ui.backend.cursorPosition(), 5);
+        QVERIFY(ui.backend.dirty());
+
+        ui.backend.activateDocument(idA);
+        QCoreApplication::processEvents();
+        QCOMPARE(editorText(ui), QString("alpha\nmore\n"));
+        QCOMPARE(editorCursor(ui), 5);
+        QVERIFY(ui.backend.dirty());
+
+        QTest::keyClick(ui.window, Qt::Key_Z, Qt::ControlModifier);
+        QCoreApplication::processEvents();
+        QCOMPARE(editorText(ui), QString("alpha\n"));
+        QCOMPARE(ui.backend.editorText(), QString("alpha\n"));
+        QCOMPARE(editorCursor(ui), 0);
+        QVERIFY(!ui.backend.dirty());
+
+        QTest::keyClick(ui.window, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+        QCoreApplication::processEvents();
+        QCOMPARE(editorText(ui), QString("alpha\nmore\n"));
+        QCOMPARE(editorCursor(ui), 5);
+        QVERIFY(ui.backend.dirty());
+        QTest::keyClick(ui.window, Qt::Key_Z, Qt::ControlModifier);
+        QCoreApplication::processEvents();
+        QCOMPARE(editorText(ui), QString("alpha\n"));
+        QVERIFY(!ui.backend.dirty());
+
+        ui.backend.activateDocument(idB);
+        QCoreApplication::processEvents();
+        QCOMPARE(editorText(ui), QString("draft"));
+        QCOMPARE(editorCursor(ui), 5);
+        QVERIFY(ui.backend.dirty());
+        QTest::keyClick(ui.window, Qt::Key_Z, Qt::ControlModifier);
+        QCoreApplication::processEvents();
+        QCOMPARE(editorText(ui), QString());
+        QCOMPARE(ui.backend.editorText(), QString());
+        QVERIFY(!ui.backend.dirty());
+    }
+
+    void editorRestoresSelectionOnTabSwitch() {
+        EditorUi ui;
+        QVERIFY(ui.ready());
+        const QString a = ui.dir.filePath("a.nox");
+        QVERIFY(writeFile(a, "alpha beta\n"));
+        ui.backend.openFile(a);
+        QCoreApplication::processEvents();
+        const int idA = ui.backend.currentDocumentId();
+
+        QVERIFY(QMetaObject::invokeMethod(ui.editor, "select", Q_ARG(int, 1), Q_ARG(int, 4)));
+        QCoreApplication::processEvents();
+        QCOMPARE(ui.editor->property("selectedText").toString(), QString("lph"));
+        QCOMPARE(ui.backend.selectionStart(), 1);
+        QCOMPARE(ui.backend.selectionEnd(), 4);
+
+        ui.backend.newFile();
+        QCoreApplication::processEvents();
+        ui.backend.activateDocument(idA);
+        QCoreApplication::processEvents();
+        QCOMPARE(ui.editor->property("selectedText").toString(), QString("lph"));
+        QCOMPARE(ui.editor->property("selectionStart").toInt(), 1);
+        QCOMPARE(ui.editor->property("selectionEnd").toInt(), 4);
+
+        // A backward selection keeps its active cursor end across tab switches.
+        QVERIFY(QMetaObject::invokeMethod(ui.editor, "select", Q_ARG(int, 4), Q_ARG(int, 1)));
+        QCoreApplication::processEvents();
+        QCOMPARE(ui.backend.cursorPosition(), 1);
+        QCOMPARE(ui.backend.selectionStart(), 1);
+        QCOMPARE(ui.backend.selectionEnd(), 4);
+        ui.backend.newFile();
+        QCoreApplication::processEvents();
+        ui.backend.activateDocument(idA);
+        QCoreApplication::processEvents();
+        QCOMPARE(ui.editor->property("selectedText").toString(), QString("lph"));
+        QCOMPARE(ui.editor->property("selectionStart").toInt(), 1);
+        QCOMPARE(ui.editor->property("selectionEnd").toInt(), 4);
+        QCOMPARE(ui.editor->property("cursorPosition").toInt(), 1);
+    }
+
+    void themeFallsBack() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QColor("#FFD60A"));
+        QVERIFY(!theme.light());
+    }
+
+private:
+    inline static quint64 wheelTimestamp = 0;
+
+    struct EditorUi {
+        explicit EditorUi() : theme(dir.path()) {
+            engine.rootContext()->setContextProperty("theme", &theme);
+            engine.rootContext()->setContextProperty("backend", &backend);
+            engine.load(QUrl("qrc:/Main.qml"));
+            window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+            if (!window)
+                return;
+            window->show();
+            editor = window->findChild<QQuickItem *>("editor");
+            if (!editor)
+                return;
+            editor->forceActiveFocus();
+            QCoreApplication::processEvents();
+        }
+
+        bool ready() {
+            if (!window || !editor)
+                return false;
+            QCoreApplication::processEvents();
+            if (!editor->hasActiveFocus())
+                window->requestActivate();
+            QTest::qWait(50);
+            return editor->hasActiveFocus();
+        }
+
+        QTemporaryDir dir;
+        Theme theme;
+        Backend backend;
+        QQmlApplicationEngine engine;
+        QQuickWindow *window = nullptr;
+        QQuickItem *editor = nullptr;
+    };
+
+    static QString editorText(const EditorUi &ui) {
+        return ui.editor->property("text").toString();
+    }
+
+    static int editorCursor(const EditorUi &ui) {
+        return ui.editor->property("cursorPosition").toInt();
+    }
+
+    static void setEditor(EditorUi &ui, const QString &text, int cursor) {
+        ui.backend.setEditorText(text);
+        QCoreApplication::processEvents();
+        ui.editor->setProperty("cursorPosition", cursor);
+        QCoreApplication::processEvents();
+    }
+
+    static void tapKey(QWindow *window, int key, Qt::KeyboardModifiers modifiers, const QString &text) {
+        QKeyEvent press(QEvent::KeyPress, key, modifiers, text);
+        QCoreApplication::sendEvent(window, &press);
+        QKeyEvent release(QEvent::KeyRelease, key, modifiers, text);
+        QCoreApplication::sendEvent(window, &release);
+        QCoreApplication::processEvents();
+    }
+
+    static void sendWheel(QWindow *window, const QPointF &position, const QPoint &angleDelta, const QPoint &pixelDelta) {
+        QWheelEvent event(position, window->mapToGlobal(position.toPoint()), pixelDelta, angleDelta,
+                          Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false);
+        event.setTimestamp(++wheelTimestamp);
+        QCoreApplication::sendEvent(window, &event);
+        QCoreApplication::processEvents();
+    }
+
+    static bool writeFile(const QString &path, const QByteArray &contents) {
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly))
+            return false;
+        return file.write(contents) == contents.size();
+    }
+};
+
+QTEST_MAIN(NoxideIdeTests)
+#include "noxide_tests.moc"

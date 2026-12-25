@@ -92,3 +92,20 @@ bool Document::setFilePath(const QString &path) {
     m_untitledName.clear();
     return true;
 }
+
+void Document::restoreState(const QString &text, const QString &savedText, int cursorPosition,
+                            int selectionStart, int selectionEnd, qreal scrollX, qreal scrollY) {
+    const int length = text.size();
+    m_text = text;
+    m_savedText = savedText;
+    m_cursorPosition = qBound(0, cursorPosition, length);
+    m_selectionStart = qBound(0, selectionStart, length);
+    m_selectionEnd = qBound(0, selectionEnd, length);
+    if (m_selectionStart > m_selectionEnd)
+        std::swap(m_selectionStart, m_selectionEnd);
+    m_scrollX = qMax<qreal>(0, scrollX);
+    m_scrollY = qMax<qreal>(0, scrollY);
+    m_history.clear();
+    m_history.append({m_text, m_cursorPosition, m_selectionStart, m_selectionEnd});
+    m_historyIndex = 0;
+}

@@ -36,6 +36,12 @@ public:
     bool redo();
     void markSaved();
     bool setFilePath(const QString &path);
+    const QString &untitledName() const { return m_untitledName; }
+    void setUntitledName(const QString &name) { m_untitledName = name; }
+    // Used by session restore: installs saved content and view state without
+    // creating an undo step or marking an unsaved buffer clean.
+    void restoreState(const QString &text, const QString &savedText, int cursorPosition,
+                      int selectionStart, int selectionEnd, qreal scrollX, qreal scrollY);
 
 private:
     struct Snapshot {

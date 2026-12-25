@@ -287,6 +287,211 @@ private slots:
         QVERIFY(!backend.dirty());
     }
 
+    void tabsCanBeReorderedAndClosedTogether() {
+        QTemporaryDir dir;
+        const QString a = dir.filePath("a.nox");
+        const QString b = dir.filePath("b.nox");
+        const QString c = dir.filePath("c.nox");
+        QVERIFY(writeFile(a, "a\n"));
+        QVERIFY(writeFile(b, "b\n"));
+        QVERIFY(writeFile(c, "c\n"));
+
+        Backend backend;
+        backend.openFile(a);
+        const int idA = backend.currentDocumentId();
+        backend.openFile(b);
+        const int idB = backend.currentDocumentId();
+        backend.openFile(c);
+        const int idC = backend.currentDocumentId();
+        QCOMPARE(backend.documents().size(), 3);
+
+        backend.moveDocument(0, 2);
+        QCOMPARE(backend.documents().at(0).toMap().value("id").toInt(), idB);
+        QCOMPARE(backend.documents().at(1).toMap().value("id").toInt(), idC);
+        QCOMPARE(backend.documents().at(2).toMap().value("id").toInt(), idA);
+        // Reordering tabs never changes which document is active.
+        QCOMPARE(backend.currentDocumentId(), idC);
+        QCOMPARE(backend.openFiles().at(0), QFileInfo(b).absoluteFilePath());
+        QCOMPARE(backend.openFiles().at(2), QFileInfo(a).absoluteFilePath());
+
+        backend.moveDocumentById(idC, 0);
+        QCOMPARE(backend.documents().at(0).toMap().value("id").toInt(), idC);
+        QCOMPARE(backend.currentDocumentId(), idC);
+
+        backend.closeOtherDocuments(idB);
+        QCOMPARE(backend.documents().size(), 1);
+        QCOMPARE(backend.documents().at(0).toMap().value("id").toInt(), idB);
+        QCOMPARE(backend.currentDocumentId(), idB);
+        QCOMPARE(backend.editorText(), QString("b\n"));
+
+        backend.newFile();
+        QCOMPARE(backend.documents().size(), 2);
+        backend.closeAllDocuments();
+        QCOMPARE(backend.documents().size(), 0);
+        QCOMPARE(backend.currentDocumentId(), -1);
+        backend.setEditorText("fresh");
+        QCOMPARE(backend.documents().size(), 1);
+        QCOMPARE(backend.editorText(), QString("fresh"));
+        QVERIFY(backend.dirty());
+    }
+
+    void splitViewEditsASecondDocument() {
+        QTemporaryDir dir;
+        const QString a = dir.filePath("a.nox");
+        const QString b = dir.filePath("b.nox");
+        QVERIFY(writeFile(a, "alpha\n"));
+        QVERIFY(writeFile(b, "beta\n"));
+
+        Backend backend;
+        backend.openFile(a);
+        const int idA = backend.currentDocumentId();
+        QVERIFY(!backend.splitEnabled());
+        backend.openSplit();
+        QVERIFY(backend.splitEnabled());
+        QCOMPARE(backend.documents().size(), 2);
+        const int splitId = backend.splitDocumentId();
+        QVERIFY(splitId != idA);
+        QCOMPARE(backend.currentDocumentId(), idA);
+        QCOMPARE(backend.splitText(), QString());
+        QCOMPARE(backend.editorText(), QString("alpha\n"));
+
+        backend.setSplitText("split draft");
+        QCOMPARE(backend.splitText(), QString("split draft"));
+        QVERIFY(backend.splitDirty());
+        QCOMPARE(backend.editorText(), QString("alpha\n"));
+        QVERIFY(!backend.dirty());
+        backend.setSplitCursorState(4, 1, 4);
+        backend.setSplitScrollState(9, 18);
+        QCOMPARE(backend.splitCursorPosition(), 4);
+        QCOMPARE(backend.splitSelectionStart(), 1);
+        QCOMPARE(backend.splitSelectionEnd(), 4);
+        QCOMPARE(backend.splitScrollX(), 9.0);
+        QCOMPARE(backend.splitScrollY(), 18.0);
+
+        // Undo in the split pane only touches its own document.
+        backend.undoSplit();
+        QCOMPARE(backend.splitText(), QString());
+        QVERIFY(!backend.splitDirty());
+        QCOMPARE(backend.editorText(), QString("alpha\n"));
+        backend.redoSplit();
+        QCOMPARE(backend.splitText(), QString("split draft"));
+
+        backend.setSplitOrientation("vertical");
+        QCOMPARE(backend.splitOrientation(), QString("vertical"));
+
+        // Swapping panes makes the split document the primary one.
+        backend.swapSplit();
+        QCOMPARE(backend.currentDocumentId(), splitId);
+        QCOMPARE(backend.editorText(), QString("split draft"));
+        QCOMPARE(backend.splitDocumentId(), idA);
+        QCOMPARE(backend.splitText(), QString("alpha\n"));
+
+        // Opening another existing document in the secondary pane.
+        backend.openFile(b);
+        const int idB = backend.currentDocumentId();
+        backend.openSplit(idA);
+        QCOMPARE(backend.splitDocumentId(), idA);
+        QCOMPARE(backend.currentDocumentId(), idB);
+        backend.toggleSplit();
+        QVERIFY(!backend.splitEnabled());
+        QCOMPARE(backend.splitDocumentId(), -1);
+        backend.toggleSplit();
+        QVERIFY(backend.splitEnabled());
+        QVERIFY(backend.splitDocumentId() != backend.currentDocumentId());
+        backend.closeDocument(backend.splitDocumentId());
+        QVERIFY(!backend.splitEnabled());
+    }
+
+    void sessionRestoresTabsCursorsAndSplit() {
+        QTemporaryDir dir;
+        QTemporaryDir state;
+        const QString a = dir.filePath("a.nox");
+        QVERIFY(writeFile(a, "alpha\n"));
+        {
+            Backend backend;
+            backend.setStateDirectory(state.path());
+            backend.openFile(a);
+            const int idA = backend.currentDocumentId();
+            backend.setEditorText("alpha unsaved\n");
+            backend.setCursorState(6, 2, 6);
+            backend.setScrollState(4, 80);
+            backend.newFile();
+            QVERIFY(backend.currentDocumentId() != idA);
+            backend.setEditorText("draft body");
+            backend.setCursorState(5, 5, 5);
+            backend.setSplitOrientation("vertical");
+            backend.openSplit(idA);
+            QCOMPARE(backend.splitDocumentId(), idA);
+            backend.setSplitScrollState(3, 60);
+            QVERIFY(backend.saveSession());
+            QVERIFY(QFileInfo::exists(backend.sessionPath()));
+
+            Backend restored;
+            restored.setStateDirectory(state.path());
+            QVERIFY(restored.restoreSession());
+            QCOMPARE(restored.documents().size(), 2);
+            QCOMPARE(restored.currentDocumentId() != -1, true);
+            const int restoredB = restored.currentDocumentId();
+            QVERIFY(restoredB != idA); // ids are reassigned but structure remains
+            QCOMPARE(restored.currentFile(), QString());
+            QCOMPARE(restored.editorText(), QString("draft body"));
+            QVERIFY(restored.dirty());
+            QCOMPARE(restored.cursorPosition(), 5);
+            QCOMPARE(restored.splitOrientation(), QString("vertical"));
+            QVERIFY(restored.splitEnabled());
+            QCOMPARE(restored.splitFile(), QFileInfo(a).absoluteFilePath());
+            QCOMPARE(restored.splitText(), QString("alpha unsaved\n"));
+            QVERIFY(restored.splitDirty());
+            QCOMPARE(restored.splitSelectionStart(), 2);
+            QCOMPARE(restored.splitSelectionEnd(), 6);
+            QCOMPARE(restored.splitCursorPosition(), 6);
+            QCOMPARE(restored.splitScrollY(), 60.0);
+
+            restored.activateDocument(restored.splitDocumentId());
+            QCOMPARE(restored.editorText(), QString("alpha unsaved\n"));
+            QCOMPARE(restored.cursorPosition(), 6);
+            QCOMPARE(restored.selectionStart(), 2);
+            QCOMPARE(restored.selectionEnd(), 6);
+            QCOMPARE(restored.scrollX(), 3.0);
+            QCOMPARE(restored.scrollY(), 60.0);
+
+            restored.clearSession();
+            QVERIFY(!QFileInfo::exists(restored.sessionPath()));
+        }
+        // The session file only stored a snapshot; disk was untouched.
+        QFile onDisk(a);
+        QVERIFY(onDisk.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(onDisk.readAll()), QString("alpha\n"));
+    }
+
+    void editorSplitPaneSyncsAndSwaps() {
+        EditorUi ui;
+        QVERIFY(ui.ready());
+        const QString a = ui.dir.filePath("a.nox");
+        QVERIFY(writeFile(a, "alpha\n"));
+        ui.backend.openFile(a);
+        QCoreApplication::processEvents();
+        QCOMPARE(editorText(ui), QString("alpha\n"));
+
+        ui.backend.toggleSplit();
+        QCoreApplication::processEvents();
+        auto *splitEditor = ui.window->findChild<QQuickItem *>("splitEditor");
+        QVERIFY(splitEditor);
+        QVERIFY(ui.backend.splitEnabled());
+        QCOMPARE(splitEditor->property("text").toString(), QString());
+        splitEditor->setProperty("text", "side draft");
+        QCoreApplication::processEvents();
+        QCOMPARE(ui.backend.splitText(), QString("side draft"));
+        QVERIFY(ui.backend.splitDirty());
+        QCOMPARE(editorText(ui), QString("alpha\n"));
+
+        ui.backend.swapSplit();
+        QCoreApplication::processEvents();
+        QCOMPARE(editorText(ui), QString("side draft"));
+        QCOMPARE(splitEditor->property("text").toString(), QString("alpha\n"));
+        QCOMPARE(ui.backend.splitText(), QString("alpha\n"));
+    }
+
     void editorPairsBracesWithShift() {
         EditorUi ui;
         QVERIFY(ui.ready());

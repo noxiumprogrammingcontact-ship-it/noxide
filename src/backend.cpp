@@ -3,7 +3,11 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSaveFile>
+#include <QStandardPaths>
 #include <QTextStream>
 #include <QSyntaxHighlighter>
 #include <QTextCharFormat>
@@ -55,9 +59,106 @@ bool isPristineBlank(const Document &document) {
 }
 
 Backend::Backend(QObject *parent) : QObject(parent) {
+    m_stateDirectory = qEnvironmentVariable("NOXIDE_STATE_DIR");
+    if (m_stateDirectory.isEmpty())
+        m_stateDirectory = QDir::homePath() + "/.local/state/noxide";
     refreshProject();
-    m_documents.append(Document(m_nextDocumentId++, QString(), tr("Untitled %1").arg(m_nextUntitledNumber++), QString()));
+    appendUntitledDocument();
     m_currentIndex = 0;
+}
+
+int Backend::appendUntitledDocument() {
+    m_documents.append(Document(m_nextDocumentId++, QString(),
+                                tr("Untitled %1").arg(m_nextUntitledNumber++), QString()));
+    return m_documents.size() - 1;
+}
+
+Document *Backend::documentById(int id) {
+    const int index = indexOfDocument(id);
+    return index >= 0 ? &m_documents[index] : nullptr;
+}
+
+const Document *Backend::documentById(int id) const {
+    const int index = indexOfDocument(id);
+    return index >= 0 ? &m_documents[index] : nullptr;
+}
+
+Document *Backend::splitDocument() {
+    return m_splitDocumentId >= 0 ? documentById(m_splitDocumentId) : nullptr;
+}
+
+const Document *Backend::splitDocument() const {
+    return m_splitDocumentId >= 0 ? documentById(m_splitDocumentId) : nullptr;
+}
+
+bool Backend::splitEnabled() const {
+    return splitDocument() != nullptr;
+}
+
+QString Backend::splitText() const {
+    const Document *document = splitDocument();
+    return document ? document->text() : QString();
+}
+
+QString Backend::splitTitle() const {
+    const Document *document = splitDocument();
+    return document ? document->title() : QString();
+}
+
+QString Backend::splitFile() const {
+    const Document *document = splitDocument();
+    return document ? document->filePath() : QString();
+}
+
+bool Backend::splitDirty() const {
+    const Document *document = splitDocument();
+    return document && document->dirty();
+}
+
+int Backend::splitCursorPosition() const {
+    const Document *document = splitDocument();
+    return document ? document->cursorPosition() : 0;
+}
+
+int Backend::splitSelectionStart() const {
+    const Document *document = splitDocument();
+    return document ? document->selectionStart() : 0;
+}
+
+int Backend::splitSelectionEnd() const {
+    const Document *document = splitDocument();
+    return document ? document->selectionEnd() : 0;
+}
+
+qreal Backend::splitScrollX() const {
+    const Document *document = splitDocument();
+    return document ? document->scrollX() : 0;
+}
+
+qreal Backend::splitScrollY() const {
+    const Document *document = splitDocument();
+    return document ? document->scrollY() : 0;
+}
+
+bool Backend::splitCanUndo() const {
+    const Document *document = splitDocument();
+    return document && document->canUndo();
+}
+
+bool Backend::splitCanRedo() const {
+    const Document *document = splitDocument();
+    return document && document->canRedo();
+}
+
+QString Backend::sessionPath() const {
+    return QDir(m_stateDirectory).filePath("session.json");
+}
+
+void Backend::setStateDirectory(const QString &directory) {
+    if (m_stateDirectory == directory)
+        return;
+    m_stateDirectory = directory;
+    emit stateDirectoryChanged();
 }
 
 Document *Backend::currentDocument() {
@@ -279,6 +380,7 @@ void Backend::openFile(const QString &path) {
         m_documents.append(Document(m_nextDocumentId++, absolute, QString(), text));
         m_currentIndex = m_documents.size() - 1;
     }
+    ensureSplitDistinct();
     emit documentsChanged();
     if (oldOpen != openFiles())
         emit openFilesChanged();
@@ -287,15 +389,23 @@ void Backend::openFile(const QString &path) {
 }
 
 void Backend::newFile() {
-    m_documents.append(Document(m_nextDocumentId++, QString(), tr("Untitled %1").arg(m_nextUntitledNumber++), QString()));
+    const int index = appendUntitledDocument();
     emit documentsChanged();
-    activateIndex(m_documents.size() - 1);
+    activateIndex(index);
 }
 
 void Backend::activateDocument(int id) {
-    const int index = indexOfDocument(id);
+    int index = indexOfDocument(id);
     if (index < 0)
         return;
+    // Clicking the tab that is currently in the secondary pane swaps the two
+    // panes instead of showing the same document in both.
+    if (index == indexOfDocument(m_splitDocumentId) && m_currentIndex >= 0 && index != m_currentIndex) {
+        m_splitDocumentId = m_documents[m_currentIndex].id();
+        emit splitChanged();
+        emit splitStateChanged();
+        emit splitCursorStateChanged();
+    }
     const Document &document = m_documents[index];
     if (!document.isUntitled()) {
         updateProjectRoot(document.filePath());
@@ -424,18 +534,220 @@ void Backend::closeDocument(int id) {
     const ViewState before = viewState();
     const QStringList oldOpen = openFiles();
     const bool wasCurrent = index == m_currentIndex;
+    const bool closedSplit = id == m_splitDocumentId;
     m_documents.removeAt(index);
     if (m_documents.isEmpty()) {
         m_currentIndex = -1;
+        m_splitDocumentId = -1;
     } else if (wasCurrent) {
         m_currentIndex = qMin(index, m_documents.size() - 1);
     } else if (index < m_currentIndex) {
         --m_currentIndex;
     }
+    if (closedSplit)
+        m_splitDocumentId = -1;
+    ensureSplitDistinct();
     emit documentsChanged();
     if (oldOpen != openFiles())
         emit openFilesChanged();
+    if (closedSplit) {
+        emit splitChanged();
+        emit splitStateChanged();
+        emit splitCursorStateChanged();
+    }
     emitViewChanges(before);
+}
+
+void Backend::moveDocument(int from, int to) {
+    if (from < 0 || from >= m_documents.size())
+        return;
+    moveDocumentById(m_documents[from].id(), to);
+}
+
+void Backend::moveDocumentById(int id, int toIndex) {
+    const int from = indexOfDocument(id);
+    if (from < 0)
+        return;
+    toIndex = qBound(0, toIndex, m_documents.size() - 1);
+    if (from == toIndex)
+        return;
+    const QStringList oldOpen = openFiles();
+    const int currentId = currentDocumentId();
+    m_documents.move(from, toIndex);
+    m_currentIndex = indexOfDocument(currentId);
+    emit documentsChanged();
+    if (oldOpen != openFiles())
+        emit openFilesChanged();
+}
+
+void Backend::closeOtherDocuments(int id) {
+    const int keepIndex = indexOfDocument(id);
+    if (keepIndex < 0)
+        return;
+    if (m_documents.size() == 1) {
+        activateIndex(keepIndex);
+        return;
+    }
+    const ViewState before = viewState();
+    const QStringList oldOpen = openFiles();
+    Document kept = m_documents[keepIndex];
+    m_documents.clear();
+    m_documents.append(kept);
+    m_currentIndex = 0;
+    if (m_splitDocumentId != kept.id())
+        m_splitDocumentId = -1;
+    ensureSplitDistinct();
+    emit documentsChanged();
+    if (oldOpen != openFiles())
+        emit openFilesChanged();
+    emit splitChanged();
+    emit splitStateChanged();
+    emit splitCursorStateChanged();
+    emitViewChanges(before);
+}
+
+void Backend::closeAllDocuments() {
+    if (m_documents.isEmpty())
+        return;
+    const ViewState before = viewState();
+    const QStringList oldOpen = openFiles();
+    m_documents.clear();
+    m_currentIndex = -1;
+    m_splitDocumentId = -1;
+    emit documentsChanged();
+    if (oldOpen != openFiles())
+        emit openFilesChanged();
+    emit splitChanged();
+    emit splitStateChanged();
+    emit splitCursorStateChanged();
+    emitViewChanges(before);
+}
+
+void Backend::ensureSplitDistinct() {
+    if (m_splitDocumentId < 0)
+        return;
+    if (indexOfDocument(m_splitDocumentId) < 0 || m_splitDocumentId == currentDocumentId())
+        m_splitDocumentId = -1;
+}
+
+void Backend::emitSplitChanges() {
+    emit splitStateChanged();
+    emit splitCursorStateChanged();
+}
+
+void Backend::openSplit(int id) {
+    if (m_documents.isEmpty())
+        return;
+    int targetIndex = indexOfDocument(id);
+    if (id < 0 || targetIndex < 0 || id == currentDocumentId()) {
+        targetIndex = -1;
+        for (int i = 0; i < m_documents.size(); ++i) {
+            if (i != m_currentIndex) {
+                targetIndex = i;
+                break;
+            }
+        }
+    }
+    if (targetIndex < 0) {
+        // Only one tab is open, so give the second pane a fresh untitled tab
+        // without changing which document the primary pane edits.
+        targetIndex = appendUntitledDocument();
+        emit documentsChanged();
+    }
+    m_splitDocumentId = m_documents[targetIndex].id();
+    emit splitChanged();
+    emitSplitChanges();
+}
+
+void Backend::toggleSplit() {
+    if (splitEnabled())
+        closeSplit();
+    else
+        openSplit();
+}
+
+void Backend::closeSplit() {
+    if (m_splitDocumentId < 0)
+        return;
+    m_splitDocumentId = -1;
+    emit splitChanged();
+    emitSplitChanges();
+}
+
+void Backend::setSplitOrientation(const QString &orientation) {
+    const QString value = orientation == QLatin1String("vertical") ? QStringLiteral("vertical")
+                                                                   : QStringLiteral("horizontal");
+    if (m_splitOrientation == value)
+        return;
+    m_splitOrientation = value;
+    emit splitChanged();
+}
+
+void Backend::swapSplit() {
+    Document *split = splitDocument();
+    if (!split || !currentDocument())
+        return;
+    const ViewState before = viewState();
+    const int oldCurrentId = currentDocumentId();
+    const int splitId = m_splitDocumentId;
+    const int splitIndex = indexOfDocument(splitId);
+    if (splitIndex < 0)
+        return;
+    if (!split->isUntitled()) {
+        updateProjectRoot(split->filePath());
+        refreshProject();
+    }
+    m_splitDocumentId = oldCurrentId;
+    m_currentIndex = splitIndex;
+    emit splitChanged();
+    emitSplitChanges();
+    emitViewChanges(before);
+}
+
+void Backend::setSplitText(const QString &text) {
+    Document *document = splitDocument();
+    if (!document)
+        return;
+    const bool oldDirty = document->dirty();
+    if (document->setText(text)) {
+        if (oldDirty != document->dirty())
+            emit documentsChanged();
+        emitSplitChanges();
+    }
+}
+
+void Backend::setSplitCursorState(int cursorPosition, int selectionStart, int selectionEnd) {
+    if (Document *document = splitDocument())
+        document->setCursor(cursorPosition, selectionStart, selectionEnd);
+}
+
+void Backend::setSplitScrollState(qreal x, qreal y) {
+    if (Document *document = splitDocument())
+        document->setScroll(x, y);
+}
+
+void Backend::undoSplit() {
+    Document *document = splitDocument();
+    if (!document)
+        return;
+    const bool oldDirty = document->dirty();
+    if (document->undo()) {
+        if (oldDirty != document->dirty())
+            emit documentsChanged();
+        emitSplitChanges();
+    }
+}
+
+void Backend::redoSplit() {
+    Document *document = splitDocument();
+    if (!document)
+        return;
+    const bool oldDirty = document->dirty();
+    if (document->redo()) {
+        if (oldDirty != document->dirty())
+            emit documentsChanged();
+        emitSplitChanges();
+    }
 }
 
 void Backend::closeFile(const QString &path) {
@@ -447,6 +759,126 @@ void Backend::closeFile(const QString &path) {
     const int index = indexOfPath(QFileInfo(path).absoluteFilePath());
     if (index >= 0)
         closeDocument(m_documents[index].id());
+}
+
+bool Backend::saveSession() {
+    QDir().mkpath(m_stateDirectory);
+    QJsonArray documentsArray;
+    for (const Document &document : m_documents) {
+        QJsonObject entry;
+        entry.insert("path", document.filePath());
+        entry.insert("untitledName", document.untitledName());
+        entry.insert("text", document.text());
+        entry.insert("savedText", document.savedText());
+        entry.insert("cursorPosition", document.cursorPosition());
+        entry.insert("selectionStart", document.selectionStart());
+        entry.insert("selectionEnd", document.selectionEnd());
+        entry.insert("scrollX", document.scrollX());
+        entry.insert("scrollY", document.scrollY());
+        documentsArray.append(entry);
+    }
+    QJsonObject root;
+    root.insert("version", 1);
+    root.insert("documents", documentsArray);
+    root.insert("currentIndex", m_currentIndex);
+    root.insert("splitIndex", indexOfDocument(m_splitDocumentId));
+    root.insert("splitOrientation", m_splitOrientation);
+
+    QSaveFile file(sessionPath());
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
+        return false;
+    const QByteArray bytes = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    if (file.write(bytes) != bytes.size()) {
+        file.cancelWriting();
+        return false;
+    }
+    return file.commit();
+}
+
+bool Backend::restoreSession() {
+    QFile file(sessionPath());
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return false;
+    QJsonParseError error{};
+    const QJsonDocument parsed = QJsonDocument::fromJson(file.readAll(), &error);
+    if (error.error != QJsonParseError::NoError || !parsed.isObject())
+        return false;
+    const QJsonObject root = parsed.object();
+    const QJsonArray documentsArray = root.value("documents").toArray();
+    if (documentsArray.isEmpty())
+        return false;
+
+    const ViewState before = viewState();
+    const QStringList oldOpen = openFiles();
+    QVector<Document> restored;
+    int highestUntitled = 0;
+    for (int i = 0; i < documentsArray.size(); ++i) {
+        const QJsonObject entry = documentsArray.at(i).toObject();
+        QString path = entry.value("path").toString();
+        QString text = entry.value("text").toString();
+        QString savedText = entry.value("savedText").toString();
+        if (!path.isEmpty()) {
+            const QString absolute = QFileInfo(path).absoluteFilePath();
+            path = absolute;
+            QFile onDisk(absolute);
+            if (onDisk.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                // The saved baseline follows the file on disk so the tab is
+                // only dirty when it really has unsaved edits.
+                savedText = QString::fromUtf8(onDisk.readAll());
+                if (!entry.contains("text"))
+                    text = savedText;
+            }
+        } else if (!entry.contains("savedText")) {
+            savedText = QString();
+        }
+        QString untitledName = entry.value("untitledName").toString();
+        if (path.isEmpty()) {
+            if (untitledName.isEmpty())
+                untitledName = tr("Untitled %1").arg(++highestUntitled);
+            static const QRegularExpression numberRe(R"((\d+)\s*$)");
+            const auto match = numberRe.match(untitledName);
+            if (match.hasMatch())
+                highestUntitled = qMax(highestUntitled, match.captured(1).toInt());
+        }
+        Document document(m_nextDocumentId++, path, untitledName, text);
+        document.restoreState(text, savedText,
+                              entry.value("cursorPosition").toInt(),
+                              entry.value("selectionStart").toInt(),
+                              entry.value("selectionEnd").toInt(),
+                              entry.value("scrollX").toDouble(),
+                              entry.value("scrollY").toDouble());
+        restored.append(document);
+    }
+    if (restored.isEmpty())
+        return false;
+    m_documents = restored;
+    m_nextUntitledNumber = qMax(m_nextUntitledNumber, highestUntitled + 1);
+    m_currentIndex = qBound(0, root.value("currentIndex").toInt(), m_documents.size() - 1);
+    const int splitIndex = root.value("splitIndex").toInt(-1);
+    m_splitDocumentId = splitIndex >= 0 && splitIndex < m_documents.size()
+                            ? m_documents[splitIndex].id()
+                            : -1;
+    const QString orientation = root.value("splitOrientation").toString();
+    m_splitOrientation = orientation == QLatin1String("vertical") ? QStringLiteral("vertical")
+                                                                   : QStringLiteral("horizontal");
+    ensureSplitDistinct();
+    const Document *current = currentDocument();
+    if (current && !current->isUntitled())
+        updateProjectRoot(current->filePath());
+    refreshProject();
+    emit documentsChanged();
+    if (oldOpen != openFiles())
+        emit openFilesChanged();
+    emit splitChanged();
+    emit splitStateChanged();
+    emit splitCursorStateChanged();
+    emitViewChanges(before);
+    return true;
+}
+
+void Backend::clearSession() {
+    QFile::remove(sessionPath());
 }
 
 void Backend::finishProcess(int exitCode, QProcess::ExitStatus status) {
@@ -503,8 +935,11 @@ void Backend::attachSyntaxHighlighter(QObject *document) {
     auto *quickDocument = qobject_cast<QQuickTextDocument *>(document);
     if (!quickDocument || !quickDocument->textDocument())
         return;
-    if (m_highlighter)
-        m_highlighter->deleteLater();
-    m_highlighter = new NoxiumHighlighter(quickDocument->textDocument());
-    m_highlighter->rehighlight();
+    m_highlighters.removeIf([](const QPointer<QSyntaxHighlighter> &highlighter) { return highlighter.isNull(); });
+    for (const auto &highlighter : m_highlighters)
+        if (highlighter->document() == quickDocument->textDocument())
+            return;
+    auto *highlighter = new NoxiumHighlighter(quickDocument->textDocument());
+    highlighter->rehighlight();
+    m_highlighters.append(highlighter);
 }

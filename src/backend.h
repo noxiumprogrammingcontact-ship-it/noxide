@@ -30,6 +30,21 @@ class Backend : public QObject {
     Q_PROPERTY(qreal scrollY READ scrollY NOTIFY cursorStateChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
+    Q_PROPERTY(int splitDocumentId READ splitDocumentId NOTIFY splitChanged)
+    Q_PROPERTY(bool splitEnabled READ splitEnabled NOTIFY splitChanged)
+    Q_PROPERTY(QString splitOrientation READ splitOrientation NOTIFY splitChanged)
+    Q_PROPERTY(QString splitText READ splitText NOTIFY splitStateChanged)
+    Q_PROPERTY(QString splitTitle READ splitTitle NOTIFY splitStateChanged)
+    Q_PROPERTY(QString splitFile READ splitFile NOTIFY splitStateChanged)
+    Q_PROPERTY(bool splitDirty READ splitDirty NOTIFY splitStateChanged)
+    Q_PROPERTY(int splitCursorPosition READ splitCursorPosition NOTIFY splitCursorStateChanged)
+    Q_PROPERTY(int splitSelectionStart READ splitSelectionStart NOTIFY splitCursorStateChanged)
+    Q_PROPERTY(int splitSelectionEnd READ splitSelectionEnd NOTIFY splitCursorStateChanged)
+    Q_PROPERTY(qreal splitScrollX READ splitScrollX NOTIFY splitCursorStateChanged)
+    Q_PROPERTY(qreal splitScrollY READ splitScrollY NOTIFY splitCursorStateChanged)
+    Q_PROPERTY(bool splitCanUndo READ splitCanUndo NOTIFY splitStateChanged)
+    Q_PROPERTY(bool splitCanRedo READ splitCanRedo NOTIFY splitStateChanged)
+    Q_PROPERTY(QString sessionPath READ sessionPath NOTIFY stateDirectoryChanged)
 
 public:
     explicit Backend(QObject *parent = nullptr);
@@ -51,6 +66,22 @@ public:
     qreal scrollY() const;
     bool canUndo() const;
     bool canRedo() const;
+    int splitDocumentId() const { return m_splitDocumentId; }
+    bool splitEnabled() const;
+    QString splitOrientation() const { return m_splitOrientation; }
+    QString splitText() const;
+    QString splitTitle() const;
+    QString splitFile() const;
+    bool splitDirty() const;
+    int splitCursorPosition() const;
+    int splitSelectionStart() const;
+    int splitSelectionEnd() const;
+    qreal splitScrollX() const;
+    qreal splitScrollY() const;
+    bool splitCanUndo() const;
+    bool splitCanRedo() const;
+    QString sessionPath() const;
+    QString stateDirectory() const { return m_stateDirectory; }
 
     Q_INVOKABLE void openFile(const QString &path);
     Q_INVOKABLE void setEditorText(const QString &text);
@@ -69,6 +100,30 @@ public:
     Q_INVOKABLE void redo();
     Q_INVOKABLE void attachSyntaxHighlighter(QObject *document);
 
+    // Tabs
+    Q_INVOKABLE void moveDocument(int from, int to);
+    Q_INVOKABLE void moveDocumentById(int id, int toIndex);
+    Q_INVOKABLE void closeOtherDocuments(int id);
+    Q_INVOKABLE void closeAllDocuments();
+
+    // Split view
+    Q_INVOKABLE void openSplit(int id = -1);
+    Q_INVOKABLE void toggleSplit();
+    Q_INVOKABLE void closeSplit();
+    Q_INVOKABLE void setSplitOrientation(const QString &orientation);
+    Q_INVOKABLE void swapSplit();
+    Q_INVOKABLE void setSplitText(const QString &text);
+    Q_INVOKABLE void setSplitCursorState(int cursorPosition, int selectionStart, int selectionEnd);
+    Q_INVOKABLE void setSplitScrollState(qreal x, qreal y);
+    Q_INVOKABLE void undoSplit();
+    Q_INVOKABLE void redoSplit();
+
+    // Session
+    Q_INVOKABLE bool saveSession();
+    Q_INVOKABLE bool restoreSession();
+    Q_INVOKABLE void clearSession();
+    void setStateDirectory(const QString &directory);
+
 signals:
     void currentFileChanged();
     void editorTextChanged();
@@ -81,6 +136,10 @@ signals:
     void documentsChanged();
     void cursorStateChanged();
     void historyChanged();
+    void splitChanged();
+    void splitStateChanged();
+    void splitCursorStateChanged();
+    void stateDirectoryChanged();
 
 private:
     struct ViewState {
@@ -100,11 +159,18 @@ private:
 
     Document *currentDocument();
     const Document *currentDocument() const;
+    Document *documentById(int id);
+    const Document *documentById(int id) const;
+    Document *splitDocument();
+    const Document *splitDocument() const;
     int indexOfDocument(int id) const;
     int indexOfPath(const QString &absolutePath) const;
     void activateIndex(int index);
     ViewState viewState() const;
     void emitViewChanges(const ViewState &before);
+    void ensureSplitDistinct();
+    void emitSplitChanges();
+    int appendUntitledDocument();
     bool writeDocument(const Document &document, const QString &path);
     bool saveDocument(Document &document);
 
@@ -114,11 +180,14 @@ private:
 
     QVector<Document> m_documents;
     int m_currentIndex = -1;
+    int m_splitDocumentId = -1;
+    QString m_splitOrientation = QStringLiteral("horizontal");
     int m_nextDocumentId = 1;
     int m_nextUntitledNumber = 1;
     QStringList m_projectFiles;
     QString m_output;
     QString m_projectRoot;
+    QString m_stateDirectory;
     QProcess *m_process = nullptr;
-    QPointer<QSyntaxHighlighter> m_highlighter;
+    QVector<QPointer<QSyntaxHighlighter>> m_highlighters;
 };

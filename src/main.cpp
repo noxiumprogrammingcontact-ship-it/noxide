@@ -35,6 +35,12 @@ int main(int argc, char *argv[]) {
     Theme theme;
     Backend backend;
 
+    if (argc > 1)
+        backend.openFile(QString::fromLocal8Bit(argv[1]));
+    else if (!qEnvironmentVariableIsSet("NOXIDE_NO_RESTORE"))
+        backend.restoreSession();
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &backend, &Backend::saveSession);
+
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
@@ -43,10 +49,6 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
-    if (argc > 1)
-        QTimer::singleShot(0, &backend, [&backend, path = QString::fromLocal8Bit(argv[1])] {
-            backend.openFile(path);
-        });
 
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,

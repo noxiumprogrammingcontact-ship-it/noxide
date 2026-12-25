@@ -18,9 +18,16 @@ ApplicationWindow {
     Material.foreground: theme.foreground
 
     property bool syncingEditor: false
+    property bool syncingSplit: false
     property bool paletteOpen: false
     property bool sidebarOpen: true
     property int editorFontSize: 14
+    property bool draggingTab: false
+    property int dragTabId: -1
+    property int dragTabIndex: -1
+    property string dragTabTitle: ""
+    property real dragGhostX: 0
+    property real dragGhostY: 0
     property var paletteItems: [
         { key: "run", label: qsTr("Run current file") },
         { key: "check", label: qsTr("Check current file") },
@@ -86,6 +93,79 @@ ApplicationWindow {
         applyCursorFromBackend()
         syncingEditor = false
         restoreScrollFromBackend(backend.currentDocumentId)
+    }
+
+    function saveSplitCursorState() {
+        if (!syncingSplit && backend.splitEnabled)
+            backend.setSplitCursorState(splitEditor.cursorPosition, splitEditor.selectionStart, splitEditor.selectionEnd)
+    }
+
+    function applySplitCursorFromBackend() {
+        const wasSyncing = syncingSplit
+        syncingSplit = true
+        const cursor = backend.splitCursorPosition
+        const start = backend.splitSelectionStart
+        const end = backend.splitSelectionEnd
+        if (start !== end) {
+            if (backend.splitDocumentId >= 0) {
+                if (cursor === start)
+                    splitEditor.select(end, start)
+                else
+                    splitEditor.select(start, end)
+            }
+        } else {
+            splitEditor.deselect()
+            if (splitEditor.cursorPosition !== cursor)
+                splitEditor.cursorPosition = cursor
+        }
+        syncingSplit = wasSyncing
+    }
+
+    function restoreSplitScrollFromBackend(documentId) {
+        Qt.callLater(function() {
+            if (!backend.splitEnabled || backend.splitDocumentId !== documentId || syncingSplit)
+                return
+            syncingSplit = true
+            splitScroll.contentX = backend.splitScrollX
+            splitScroll.contentY = backend.splitScrollY
+            syncingSplit = false
+        })
+    }
+
+    function syncSplitEditorFromBackend() {
+        if (!backend.splitEnabled)
+            return
+        syncingSplit = true
+        if (splitEditor.text !== backend.splitText)
+            splitEditor.text = backend.splitText
+        applySplitCursorFromBackend()
+        syncingSplit = false
+        restoreSplitScrollFromBackend(backend.splitDocumentId)
+    }
+
+    function finishTabDrag(stripX) {
+        if (!draggingTab)
+            return
+        draggingTab = false
+        let target = dragTabIndex
+        const tabs = tabStrip.children
+        for (let i = 0; i < tabs.length; ++i) {
+            const tab = tabs[i]
+            if (!tab || tab.objectName !== "documentTab")
+                continue
+            if (stripX >= tab.x && stripX <= tab.x + tab.width) {
+                target = tab.tabIndex
+                break
+            }
+        }
+        if (stripX < 0)
+            target = 0
+        else if (stripX > tabStrip.width)
+            target = backend.documents.length - 1
+        if (target >= 0 && target !== dragTabIndex)
+            backend.moveDocumentById(dragTabId, target)
+        dragTabId = -1
+        dragTabIndex = -1
     }
 
     // Editing behavior ported from the original Noxide editor: pair opening
@@ -314,7 +394,13 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+P"; onActivated: showPalette() }
     Shortcut { sequence: "Ctrl+Shift+P"; onActivated: showPalette() }
     Shortcut { sequence: "Ctrl+B"; onActivated: sidebarOpen = !sidebarOpen }
+    Shortcut { sequence: "Ctrl+\\"; onActivated: backend.toggleSplit() }
+    Shortcut { sequence: "Ctrl+Shift+\\"; onActivated: backend.swapSplit() }
     Shortcut { sequence: "Escape"; enabled: paletteOpen; onActivated: closePalette() }
+    onClosing: function(close) {
+        backend.saveSession()
+        close.accepted = true
+    }
 
     header: Rectangle {
         height: 42
@@ -433,10 +519,17 @@ ApplicationWindow {
                                 id: tab
                                 objectName: "documentTab"
                                 required property var modelData
+                                required property int index
+                                property bool didDrag: false
+                                property int tabIndex: index
                                 readonly property bool active: backend.currentDocumentId === modelData.id
+                                readonly property bool splitActive: backend.splitDocumentId === modelData.id
                                 width: Math.min(260, Math.max(150, tabText.implicitWidth + 52))
                                 height: 38
                                 color: active ? theme.background : Qt.darker(theme.background, 112)
+                                border.width: active || splitActive ? 1 : 0
+                                border.color: active ? theme.accent : theme.colors.selection
+                                opacity: win.draggingTab && win.dragTabId === modelData.id ? 0.35 : 1.0
                                 Label {
                                     id: tabText
                                     anchors.left: parent.left
@@ -444,10 +537,12 @@ ApplicationWindow {
                                     anchors.right: tabClose.left
                                     anchors.rightMargin: 4
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: modelData.title + (modelData.dirty ? " ●" : "")
+                                    text: (tab.splitActive ? "◫ " : "") + modelData.title + (modelData.dirty ? " ●" : "")
                                     elide: Text.ElideMiddle
                                     color: tab.active ? theme.accent : theme.foreground
                                 }
+                                ToolTip.visible: tabMouse.containsMouse
+                                ToolTip.text: modelData.path === "" ? modelData.title : modelData.path
                                 ToolButton {
                                     id: tabClose
                                     anchors.right: parent.right
@@ -456,9 +551,41 @@ ApplicationWindow {
                                     onClicked: backend.closeDocument(modelData.id)
                                 }
                                 MouseArea {
+                                    id: tabMouse
                                     anchors.fill: parent
                                     z: -1
-                                    onClicked: backend.activateDocument(modelData.id)
+                                    hoverEnabled: true
+                                    property real pressX: 0
+                                    onPressed: function(mouse) {
+                                        pressX = mouse.x
+                                        tab.didDrag = false
+                                    }
+                                    onPositionChanged: function(mouse) {
+                                        if (!pressed)
+                                            return
+                                        if (!win.draggingTab && Math.abs(mouse.x - pressX) > 8) {
+                                            win.draggingTab = true
+                                            win.dragTabId = modelData.id
+                                            win.dragTabIndex = tab.tabIndex
+                                            win.dragTabTitle = modelData.title + (modelData.dirty ? " ●" : "")
+                                            tab.didDrag = true
+                                        }
+                                        if (win.draggingTab && win.dragTabId === modelData.id) {
+                                            const p = mapToItem(win.contentItem, mouse.x, mouse.y)
+                                            win.dragGhostX = p.x - 70
+                                            win.dragGhostY = p.y - 16
+                                        }
+                                    }
+                                    onReleased: function(mouse) {
+                                        if (win.draggingTab && win.dragTabId === modelData.id) {
+                                            const strip = tabStrip.mapFromItem(tab, mouse.x, mouse.y)
+                                            win.finishTabDrag(strip.x)
+                                        }
+                                    }
+                                    onClicked: {
+                                        if (!tab.didDrag)
+                                            backend.activateDocument(modelData.id)
+                                    }
                                 }
                             }
                         }
@@ -470,9 +597,22 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 color: theme.background
-                RowLayout {
+                clip: true
+                GridLayout {
                     anchors.fill: parent
-                    spacing: 0
+                    anchors.margins: 6
+                    columns: backend.splitEnabled && backend.splitOrientation !== "vertical" ? 2 : 1
+                    columnSpacing: 6
+                    rowSpacing: 6
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.minimumWidth: 0
+                        Layout.minimumHeight: 0
+                        Layout.preferredWidth: 100
+                        Layout.preferredHeight: 100
+                        spacing: 0
 
                     Item {
                         Layout.preferredWidth: 48
@@ -590,19 +730,208 @@ ApplicationWindow {
                         }
                     }
 
-                    Connections {
-                        target: backend
-                        function onCurrentDocumentChanged() {
+                    }
+
+                    ColumnLayout {
+                        visible: backend.splitEnabled
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.minimumWidth: 0
+                        Layout.minimumHeight: 0
+                        Layout.preferredWidth: 100
+                        Layout.preferredHeight: 100
+                        spacing: 0
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 30
+                            color: Qt.darker(theme.background, 118)
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 4
+                                spacing: 4
+                                Label {
+                                    text: "◫ " + backend.splitTitle + (backend.splitDirty ? " ●" : "")
+                                    color: theme.accent
+                                    font.pixelSize: 12
+                                    elide: Text.ElideMiddle
+                                    Layout.fillWidth: true
+                                }
+                                ToolButton {
+                                    text: "⇄"
+                                    font.pixelSize: 13
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: qsTr("Swap panes (Ctrl+Shift+\\)")
+                                    onClicked: backend.swapSplit()
+                                }
+                                ToolButton {
+                                    text: backend.splitOrientation === "vertical" ? "◫" : "▤"
+                                    font.pixelSize: 13
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: qsTr("Toggle split orientation")
+                                    onClicked: backend.setSplitOrientation(backend.splitOrientation === "vertical" ? "horizontal" : "vertical")
+                                }
+                                ToolButton {
+                                    text: "×"
+                                    font.pixelSize: 13
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: qsTr("Close split")
+                                    onClicked: backend.closeSplit()
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            spacing: 0
+
+                            Item {
+                                Layout.preferredWidth: 48
+                                Layout.fillHeight: true
+                                clip: true
+                                Label {
+                                    id: splitLineNumbers
+                                    objectName: "splitLineNumbers"
+                                    width: parent.width
+                                    y: -splitScroll.contentY
+                                    text: {
+                                        var count = splitEditor.text.split("\n").length
+                                        var result = ""
+                                        for (let i = 1; i <= count; ++i) result += i + "\n"
+                                        return result
+                                    }
+                                    color: theme.colors.comment || theme.colors.muted
+                                    horizontalAlignment: Text.AlignRight
+                                    rightPadding: 12
+                                    topPadding: 12
+                                    font.family: "monospace"
+                                    font.pixelSize: editorFontSize
+                                }
+                            }
+
+                            Rectangle {
+                                id: splitFrame
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                Layout.margins: 6
+                                radius: 7
+                                color: "transparent"
+                                border.width: splitEditor.activeFocus ? 2 : 1
+                                border.color: splitEditor.activeFocus ? theme.accent : theme.colors.selection
+                                clip: true
+
+                                Flickable {
+                                    id: splitScroll
+                                    objectName: "splitScroll"
+                                    anchors.fill: parent
+                                    clip: true
+                                    boundsBehavior: Flickable.StopAtBounds
+                                    contentWidth: splitEditor.width
+                                    contentHeight: splitEditor.height
+                                    onContentXChanged: if (!win.syncingSplit && backend.splitEnabled) backend.setSplitScrollState(contentX, contentY)
+                                    onContentYChanged: if (!win.syncingSplit && backend.splitEnabled) backend.setSplitScrollState(contentX, contentY)
+
+                                    ScrollBar.vertical: ScrollBar {
+                                        id: splitVerticalScrollBar
+                                        policy: ScrollBar.AlwaysOn
+                                        visible: splitScroll.contentHeight > splitScroll.height + 0.5
+                                        contentItem: Rectangle {
+                                            implicitWidth: 6
+                                            radius: 3
+                                            color: splitVerticalScrollBar.pressed ? "#e9d5ff" : "#a855f7"
+                                        }
+                                        background: Rectangle {
+                                            implicitWidth: 8
+                                            color: "transparent"
+                                        }
+                                    }
+                                    ScrollBar.horizontal: ScrollBar {
+                                        id: splitHorizontalScrollBar
+                                        policy: ScrollBar.AlwaysOn
+                                        visible: splitScroll.contentWidth > splitScroll.width + 0.5
+                                        contentItem: Rectangle {
+                                            implicitHeight: 6
+                                            radius: 3
+                                            color: splitHorizontalScrollBar.pressed ? "#e9d5ff" : "#a855f7"
+                                        }
+                                        background: Rectangle {
+                                            implicitHeight: 8
+                                            color: "transparent"
+                                        }
+                                    }
+
+                                    TextArea {
+                                        id: splitEditor
+                                        objectName: "splitEditor"
+                                        width: Math.max(splitScroll.width, contentWidth + leftPadding + rightPadding)
+                                        height: Math.max(splitScroll.height, contentHeight + topPadding + bottomPadding)
+                                        wrapMode: TextEdit.NoWrap
+                                        topPadding: 12
+                                        leftPadding: 12
+                                        rightPadding: 12
+                                        bottomPadding: 12
+                                        selectByMouse: true
+                                        persistentSelection: true
+                                        font.family: "monospace"
+                                        font.pixelSize: editorFontSize
+                                        color: theme.foreground
+                                        selectionColor: theme.colors.selection
+                                        selectedTextColor: theme.foreground
+                                        background: Rectangle { color: "transparent" }
+                                        Keys.onPressed: function(event) {
+                                            if ((event.modifiers & Qt.ControlModifier) !== 0 && (event.modifiers & (Qt.AltModifier | Qt.MetaModifier)) === 0) {
+                                                if (event.key === Qt.Key_Z) {
+                                                    if ((event.modifiers & Qt.ShiftModifier) !== 0)
+                                                        backend.redoSplit()
+                                                    else
+                                                        backend.undoSplit()
+                                                    event.accepted = true
+                                                } else if (event.key === Qt.Key_Y) {
+                                                    backend.redoSplit()
+                                                    event.accepted = true
+                                                }
+                                            }
+                                        }
+                                        Component.onCompleted: {
+                                            backend.attachSyntaxHighlighter(textDocument)
+                                            win.syncSplitEditorFromBackend()
+                                        }
+                                        onTextChanged: if (!win.syncingSplit) backend.setSplitText(text)
+                                        onCursorPositionChanged: win.saveSplitCursorState()
+                                        onSelectionStartChanged: win.saveSplitCursorState()
+                                        onSelectionEndChanged: win.saveSplitCursorState()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Connections {
+                    target: backend
+                    function onCurrentDocumentChanged() {
+                        win.syncEditorFromBackend()
+                    }
+                    function onEditorTextChanged() {
+                        if (editor.text !== backend.editorText)
                             win.syncEditorFromBackend()
-                        }
-                        function onEditorTextChanged() {
-                            if (editor.text !== backend.editorText)
-                                win.syncEditorFromBackend()
-                        }
-                        function onCursorStateChanged() {
-                            if (!syncingEditor)
-                                win.applyCursorFromBackend()
-                        }
+                    }
+                    function onCursorStateChanged() {
+                        if (!syncingEditor)
+                            win.applyCursorFromBackend()
+                    }
+                    function onSplitChanged() {
+                        win.syncSplitEditorFromBackend()
+                    }
+                    function onSplitStateChanged() {
+                        if (backend.splitEnabled && splitEditor.text !== backend.splitText)
+                            win.syncSplitEditorFromBackend()
+                    }
+                    function onSplitCursorStateChanged() {
+                        if (backend.splitEnabled && !win.syncingSplit)
+                            win.applySplitCursorFromBackend()
                     }
                 }
             }
@@ -629,6 +958,28 @@ ApplicationWindow {
                     }
                 }
             }
+        }
+    }
+
+    Rectangle {
+        id: tabDragGhost
+        visible: win.draggingTab
+        z: 1000
+        x: win.dragGhostX
+        y: win.dragGhostY
+        width: 200
+        height: 32
+        radius: 4
+        color: Qt.darker(theme.background, 125)
+        border.color: theme.accent
+        opacity: 0.9
+        Label {
+            anchors.fill: parent
+            anchors.leftMargin: 12
+            verticalAlignment: Text.AlignVCenter
+            text: win.dragTabTitle
+            color: theme.accent
+            elide: Text.ElideMiddle
         }
     }
 

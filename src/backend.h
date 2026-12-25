@@ -121,6 +121,16 @@ public:
     Q_INVOKABLE void undoSplit();
     Q_INVOKABLE void redoSplit();
 
+    // Navigation
+    Q_INVOKABLE int fuzzyScore(const QString &query, const QString &text) const;
+    Q_INVOKABLE QVariantList quickOpen(const QString &query, int limit = 50) const;
+    Q_INVOKABLE QVariantList workspaceSymbols(const QString &query, int limit = 100) const;
+    Q_INVOKABLE QVariantList documentSymbols() const;
+    Q_INVOKABLE QVariantMap lineColumn() const;
+    Q_INVOKABLE bool gotoLine(int line, int column = 1);
+    Q_INVOKABLE bool gotoOffset(int offset, int selectionEnd = -1);
+    Q_INVOKABLE bool gotoLocation(const QString &path, int line = 1, int column = 1);
+
     // Session
     Q_INVOKABLE bool saveSession();
     Q_INVOKABLE bool restoreSession();

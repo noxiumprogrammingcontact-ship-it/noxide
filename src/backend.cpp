@@ -8,6 +8,9 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QStandardPaths>
+
+#include "language.h"
+#include "navigation.h"
 #include <QTextStream>
 #include <QSyntaxHighlighter>
 #include <QTextCharFormat>
@@ -791,6 +794,122 @@ void Backend::closeFile(const QString &path) {
     const int index = indexOfPath(QFileInfo(path).absoluteFilePath());
     if (index >= 0)
         closeDocument(m_documents[index].id());
+}
+
+int Backend::fuzzyScore(const QString &query, const QString &text) const {
+    return ::fuzzyScore(query, text);
+}
+
+QVariantList Backend::quickOpen(const QString &query, int limit) const {
+    if (!m_explorer)
+        return {};
+    const QString root = m_explorer->root();
+    if (root.isEmpty())
+        return {};
+    QStringList relativePaths;
+    const QStringList files = m_explorer->allFiles();
+    relativePaths.reserve(files.size());
+    for (const QString &file : files) {
+        const QString relative = QDir(root).relativeFilePath(file);
+        if (!relative.isEmpty() && !relative.startsWith(".."))
+            relativePaths.append(relative);
+    }
+    return rankQuickOpenFiles(root, relativePaths, query, limit);
+}
+
+QVariantList Backend::workspaceSymbols(const QString &query, int limit) const {
+    if (!m_explorer)
+        return {};
+    const QString root = m_explorer->root();
+    if (root.isEmpty())
+        return {};
+    QStringList noxFiles;
+    const QStringList files = m_explorer->allFiles();
+    for (const QString &file : files) {
+        if (file.endsWith(".nox", Qt::CaseInsensitive))
+            noxFiles.append(file);
+    }
+    QHash<QString, QString> openTexts;
+    for (const Document &document : m_documents) {
+        if (!document.isUntitled())
+            openTexts.insert(document.filePath(), document.text());
+    }
+    return searchWorkspaceSymbols(root, noxFiles, query, limit, openTexts);
+}
+
+QVariantList Backend::documentSymbols() const {
+    const Document *document = currentDocument();
+    if (!document)
+        return {};
+    QVariantList results;
+    for (const NoxiumSymbol &symbol : analyzeNoxium(document->text())) {
+        QVariantMap map;
+        map.insert("name", symbol.name);
+        map.insert("kind", symbol.kind);
+        map.insert("line", symbol.line);
+        map.insert("column", symbol.column);
+        map.insert("endColumn", symbol.endColumn);
+        map.insert("detail", symbol.detail);
+        map.insert("signature", symbol.signature);
+        map.insert("parent", symbol.parent);
+        results.append(map);
+    }
+    return results;
+}
+
+QVariantMap Backend::lineColumn() const {
+    const Document *document = currentDocument();
+    QVariantMap result;
+    if (!document) {
+        result.insert("line", 1);
+        result.insert("column", 1);
+        result.insert("lineCount", 1);
+        return result;
+    }
+    int line = 1;
+    int column = 1;
+    lineColumnForOffset(document->text(), document->cursorPosition(), line, column);
+    result.insert("line", line);
+    result.insert("column", column);
+    result.insert("lineCount", document->text().count('\n') + 1);
+    return result;
+}
+
+bool Backend::gotoLine(int line, int column) {
+    Document *document = currentDocument();
+    if (!document)
+        return false;
+    const int offset = offsetForLineColumn(document->text(), qMax(1, line), qMax(1, column));
+    return gotoOffset(offset);
+}
+
+bool Backend::gotoOffset(int offset, int selectionEnd) {
+    Document *document = currentDocument();
+    if (!document)
+        return false;
+    const int length = document->text().size();
+    const int position = qBound(0, offset, length);
+    int end = position;
+    if (selectionEnd >= 0)
+        end = qBound(0, selectionEnd, length);
+    document->setCursor(position, qMin(position, end), qMax(position, end));
+    // Always emit so views pick up programmatic navigation even when the
+    // cursor was already at the destination.
+    emit cursorStateChanged();
+    return true;
+}
+
+bool Backend::gotoLocation(const QString &path, int line, int column) {
+    if (!path.isEmpty()) {
+        openFile(path);
+        const Document *document = currentDocument();
+        if (!document)
+            return false;
+        const QString absolute = QFileInfo(path).absoluteFilePath();
+        if (!document->isUntitled() && document->filePath() != absolute)
+            return false;
+    }
+    return gotoLine(line, column);
 }
 
 bool Backend::saveSession() {

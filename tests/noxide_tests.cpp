@@ -7,6 +7,7 @@
 #include <QWheelEvent>
 
 #include "backend.h"
+#include "language.h"
 #include "theme.h"
 
 class NoxideIdeTests : public QObject {
@@ -165,6 +166,166 @@ private slots:
         // The file watcher notices files created outside Noxide.
         QVERIFY(writeFile(root + "/external.nox", "external\n"));
         QTRY_VERIFY_WITH_TIMEOUT(!entryNamed("external.nox").isEmpty(), 3000);
+    }
+
+    void fuzzyNavigationFindsFilesLinesAndSymbols() {
+        QTemporaryDir dir;
+        const QString root = dir.path();
+        QVERIFY(QDir().mkpath(root + "/src"));
+        QVERIFY(QDir().mkpath(root + "/tests"));
+        QVERIFY(writeFile(root + "/nox.toml", "[package]\nname = \"nav\"\n"));
+        const QString mainFile = root + "/src/main.nox";
+        const QString testFile = root + "/tests/test_main.nox";
+        QVERIFY(writeFile(mainFile,
+                         "owner Main\n"
+                         "\n"
+                         "struct Config {\n"
+                         "    name\n"
+                         "}\n"
+                         "\n"
+                         "f\"greet\" paras(name) {\n"
+                         "    show_line(name)\n"
+                         "}\n"
+                         "\n"
+                         "f\"main\" paras() {\n"
+                         "    greet(\"world\")\n"
+                         "}\n"
+                         "\n"
+                         "main()\n"));
+        QVERIFY(writeFile(testFile,
+                         "f\"helper\" paras(value) {\n"
+                         "    return value\n"
+                         "}\n"));
+
+        Backend backend;
+        backend.openFile(mainFile);
+        QCOMPARE(backend.fuzzyScore("", "anything"), 0);
+        QCOMPARE(backend.fuzzyScore("zzz", "main.nox"), -1);
+        QVERIFY(backend.fuzzyScore("mn", "main.nox") >= 0);
+        QVERIFY(backend.fuzzyScore("GREET", "greet") >= 0);
+
+        const QVariantList files = backend.quickOpen("mn", 20);
+        QVERIFY(!files.isEmpty());
+        QCOMPARE(files.first().toMap().value("path").toString(), QFileInfo(mainFile).absoluteFilePath());
+        QVERIFY(files.first().toMap().value("score").toInt() > 0);
+        const QVariantList testFiles = backend.quickOpen("tmn", 20);
+        QVERIFY(!testFiles.isEmpty());
+        QVERIFY(testFiles.first().toMap().value("relativePath").toString().contains("test_main"));
+        const QVariantList pathQuery = backend.quickOpen("tests/test", 20);
+        QVERIFY(!pathQuery.isEmpty());
+        QVERIFY(pathQuery.first().toMap().value("relativePath").toString().startsWith("tests/"));
+        QVERIFY(backend.quickOpen("does-not-exist-xyz", 20).isEmpty());
+        // Filtered query still respects ignore rules (node_modules excluded).
+        QVERIFY(QDir().mkpath(root + "/node_modules/pkg"));
+        QVERIFY(writeFile(root + "/node_modules/pkg/hidden.nox", "f \"hidden\"()\nend\n"));
+        QVERIFY(backend.quickOpen("hidden", 20).isEmpty());
+
+        const QVariantList docSymbols = backend.documentSymbols();
+        bool foundGreet = false;
+        bool foundConfig = false;
+        bool foundMain = false;
+        for (const QVariant &value : docSymbols) {
+            const QVariantMap symbol = value.toMap();
+            if (symbol.value("name").toString() == "greet") {
+                foundGreet = true;
+                QCOMPARE(symbol.value("kind").toString(), QString("function"));
+                QCOMPARE(symbol.value("line").toInt(), 7);
+                QVERIFY(symbol.value("signature").toString().contains("greet"));
+            } else if (symbol.value("name").toString() == "Config") {
+                foundConfig = true;
+            } else if (symbol.value("name").toString() == "main") {
+                foundMain = true;
+            }
+        }
+        QVERIFY(foundGreet);
+        QVERIFY(foundConfig);
+        QVERIFY(foundMain);
+
+        const QVariantList workspace = backend.workspaceSymbols("helper", 20);
+        QVERIFY(!workspace.isEmpty());
+        QCOMPARE(workspace.first().toMap().value("name").toString(), QString("helper"));
+        QCOMPARE(workspace.first().toMap().value("path").toString(), QFileInfo(testFile).absoluteFilePath());
+        QCOMPARE(workspace.first().toMap().value("line").toInt(), 1);
+
+        // Unsaved edits are reflected in symbol search.
+        backend.setEditorText(backend.editorText() + "\nf \"freshlyAdded\"()\n    return 1\nend\n");
+        const QVariantList fresh = backend.workspaceSymbols("freshlyAdded", 20);
+        QVERIFY(!fresh.isEmpty());
+        QCOMPARE(fresh.first().toMap().value("path").toString(), QFileInfo(mainFile).absoluteFilePath());
+
+        const int line = 12;
+        const int column = 3;
+        QVERIFY(backend.gotoLine(line, column));
+        QCOMPARE(backend.cursorPosition(), offsetForLineColumn(backend.editorText(), line, column));
+        QCOMPARE(backend.lineColumn().value("line").toInt(), line);
+        QCOMPARE(backend.lineColumn().value("column").toInt(), column);
+        QVERIFY(backend.gotoLine(9999, 9999));
+        QVERIFY(backend.cursorPosition() <= backend.editorText().size());
+
+        QVERIFY(backend.gotoOffset(2, 8));
+        QCOMPARE(backend.selectionStart(), 2);
+        QCOMPARE(backend.selectionEnd(), 8);
+
+        // Go-to-symbol from another file opens that file and places cursor.
+        QVERIFY(backend.gotoLocation(testFile, 1, 7));
+        QCOMPARE(backend.currentFile(), QFileInfo(testFile).absoluteFilePath());
+        QCOMPARE(backend.lineColumn().value("line").toInt(), 1);
+        QCOMPARE(backend.lineColumn().value("column").toInt(), 7);
+        QVERIFY(!backend.gotoLocation(root + "/missing.nox", 1, 1));
+    }
+
+    void quickOpenPaletteModeSwitches() {
+        EditorUi ui;
+        QVERIFY(ui.ready());
+        const QString a = ui.dir.filePath("nox.toml");
+        const QString b = ui.dir.filePath("alpha.nox");
+        QVERIFY(writeFile(a, "[package]\nname = \"palette\"\n"));
+        QVERIFY(writeFile(b, "f \"alpha\"()\n    return 1\nend\n"));
+        ui.backend.openFile(b);
+        QCoreApplication::processEvents();
+
+        QVERIFY(QMetaObject::invokeMethod(ui.window, "showPalette", Q_ARG(QVariant, QString())));
+        QCoreApplication::processEvents();
+        QCOMPARE(ui.window->property("paletteOpen").toBool(), true);
+        auto *field = ui.window->findChild<QQuickItem *>("paletteField");
+        QVERIFY(field);
+
+        // Files mode: empty query lists project files, typing ranks.
+        QVariantList results = ui.window->property("paletteResults").toList();
+        QVERIFY(results.size() >= 2);
+        field->setProperty("text", "alpha");
+        QCoreApplication::processEvents();
+        results = ui.window->property("paletteResults").toList();
+        QVERIFY(!results.isEmpty());
+        QCOMPARE(results.first().toMap().value("type").toString(), QString("file"));
+        QVERIFY(results.first().toMap().value("label").toString().contains("alpha"));
+
+        // Command mode uses fuzzy matching over command labels.
+        field->setProperty("text", ">splt");
+        QCoreApplication::processEvents();
+        results = ui.window->property("paletteResults").toList();
+        QVERIFY(!results.isEmpty());
+        QVERIFY(results.first().toMap().value("label").toString().contains("Split"));
+
+        // Symbol mode lists document symbols.
+        field->setProperty("text", "@");
+        QCoreApplication::processEvents();
+        results = ui.window->property("paletteResults").toList();
+        QVERIFY(!results.isEmpty());
+        QCOMPARE(results.first().toMap().value("label").toString(), QString("alpha"));
+
+        // Line mode accepts line:column.
+        field->setProperty("text", ":2:3");
+        QCoreApplication::processEvents();
+        results = ui.window->property("paletteResults").toList();
+        QVERIFY(!results.isEmpty());
+        QCOMPARE(results.first().toMap().value("line").toInt(), 2);
+        QCOMPARE(results.first().toMap().value("column").toInt(), 3);
+
+        QVERIFY(QMetaObject::invokeMethod(ui.window, "acceptPalette", Q_ARG(QVariant, 0)));
+        QCoreApplication::processEvents();
+        QCOMPARE(ui.window->property("paletteOpen").toBool(), false);
+        QVERIFY(ui.backend.cursorPosition() > 0);
     }
 
     void documentsKeepIndependentTextAndDirtyState() {

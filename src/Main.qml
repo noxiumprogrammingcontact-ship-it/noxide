@@ -35,25 +35,151 @@ ApplicationWindow {
     property string explorerPromptText: ""
     property string explorerPromptPath: ""
     property bool deleteConfirmOpen: false
-    property var paletteItems: [
-        { key: "run", label: qsTr("Run current file") },
-        { key: "check", label: qsTr("Check current file") },
-        { key: "test", label: qsTr("Run test dashboard") },
-        { key: "build", label: qsTr("Build native binary") },
-        { key: "manifest", label: qsTr("Validate manifest") },
-        { key: "save", label: qsTr("Save file") },
-        { key: "new", label: qsTr("New file") }
+    property var paletteResults: []
+    property var paletteCommands: [
+        { key: "new", label: qsTr("File: New File"), category: qsTr("File"), shortcut: "Ctrl+N" },
+        { key: "save", label: qsTr("File: Save"), category: qsTr("File"), shortcut: "Ctrl+S" },
+        { key: "toggleSidebar", label: qsTr("View: Toggle Sidebar"), category: qsTr("View"), shortcut: "Ctrl+B" },
+        { key: "toggleSplit", label: qsTr("View: Toggle Split Editor"), category: qsTr("View"), shortcut: "Ctrl+\\" },
+        { key: "swapSplit", label: qsTr("View: Swap Split Panes"), category: qsTr("View"), shortcut: "Ctrl+Shift+\\" },
+        { key: "zoomIn", label: qsTr("View: Increase Font Size"), category: qsTr("View"), shortcut: "Ctrl+=" },
+        { key: "zoomOut", label: qsTr("View: Decrease Font Size"), category: qsTr("View"), shortcut: "Ctrl+-" },
+        { key: "zoomReset", label: qsTr("View: Reset Font Size"), category: qsTr("View"), shortcut: "Ctrl+0" },
+        { key: "run", label: qsTr("Noxium: Run Current File"), category: qsTr("Noxium"), shortcut: "Ctrl+R" },
+        { key: "check", label: qsTr("Noxium: Check Current File"), category: qsTr("Noxium"), shortcut: "" },
+        { key: "test", label: qsTr("Noxium: Run Test Dashboard"), category: qsTr("Noxium"), shortcut: "" },
+        { key: "build", label: qsTr("Noxium: Build Native Binary"), category: qsTr("Noxium"), shortcut: "Ctrl+Shift+B" },
+        { key: "manifest", label: qsTr("Noxium: Validate Manifest"), category: qsTr("Noxium"), shortcut: "" },
+        { key: "undo", label: qsTr("Edit: Undo"), category: qsTr("Edit"), shortcut: "Ctrl+Z" },
+        { key: "redo", label: qsTr("Edit: Redo"), category: qsTr("Edit"), shortcut: "Ctrl+Shift+Z" },
+        { key: "goToFile", label: qsTr("Go: Go to File…"), category: qsTr("Go"), shortcut: "Ctrl+P" },
+        { key: "goToLine", label: qsTr("Go: Go to Line…"), category: qsTr("Go"), shortcut: "Ctrl+G" },
+        { key: "goToSymbol", label: qsTr("Go: Go to Symbol in Editor…"), category: qsTr("Go"), shortcut: "Ctrl+Shift+O" },
+        { key: "goToWorkspaceSymbol", label: qsTr("Go: Go to Symbol in Workspace…"), category: qsTr("Go"), shortcut: "" }
     ]
 
-    function showPalette() {
+    function showPalette(prefix) {
         paletteOpen = true
-        paletteField.text = ""
+        paletteField.text = prefix || ""
+        refreshPalette()
         paletteField.forceActiveFocus()
+        if (paletteField.text !== "")
+            paletteField.cursorPosition = paletteField.text.length
     }
 
     function closePalette() {
         paletteOpen = false
         editor.forceActiveFocus()
+    }
+
+    function paletteMode() {
+        const value = paletteField.text
+        if (value.startsWith(">"))
+            return "commands"
+        if (value.startsWith(":"))
+            return "line"
+        if (value.startsWith("@"))
+            return "symbols"
+        if (value.startsWith("#"))
+            return "workspaceSymbols"
+        return "files"
+    }
+
+    function palettePlaceholder() {
+        switch (paletteMode()) {
+        case "commands": return qsTr("Type a command name…")
+        case "line": return qsTr("Line number[:column]")
+        case "symbols": return qsTr("Symbol in current file…")
+        case "workspaceSymbols": return qsTr("Symbol in workspace…")
+        default: return qsTr("Search files by name… (type > for commands, : for line, @ for symbols)")
+        }
+    }
+
+    function refreshPalette() {
+        if (!paletteOpen)
+            return
+        const mode = paletteMode()
+        const raw = paletteField.text
+        const query = (mode === "files") ? raw.trim() : raw.substring(1).trim()
+        let results = []
+        if (mode === "commands") {
+            for (let i = 0; i < paletteCommands.length; ++i) {
+                const command = paletteCommands[i]
+                const score = backend.fuzzyScore(query, command.label)
+                if (query === "" || score >= 0)
+                    results.push({ type: "command", key: command.key, label: command.label,
+                                   description: command.category, shortcut: command.shortcut,
+                                   score: query === "" ? 0 : score })
+            }
+            if (query !== "")
+                results.sort(function(a, b) { return b.score - a.score })
+        } else if (mode === "files") {
+            const files = backend.quickOpen(query, 80)
+            for (let i = 0; i < files.length; ++i) {
+                const file = files[i]
+                results.push({ type: "file", label: file.name, description: file.description,
+                               path: file.path, line: 1, column: 1, score: file.score })
+            }
+        } else if (mode === "line") {
+            const match = /^(\d+)(?::(\d+))?$/.exec(query)
+            if (match) {
+                const line = parseInt(match[1], 10)
+                const column = match[2] ? parseInt(match[2], 10) : 1
+                results.push({ type: "line", label: qsTr("Go to line %1, column %2").arg(line).arg(column),
+                               line: line, column: column, description: qsTr("current file"), score: 0 })
+            }
+        } else if (mode === "symbols") {
+            const symbols = backend.documentSymbols()
+            for (let i = 0; i < symbols.length; ++i) {
+                const symbol = symbols[i]
+                const score = query === "" ? 0 : backend.fuzzyScore(query, symbol.parent === "" ? symbol.name : symbol.parent + "." + symbol.name)
+                if (query === "" || score >= 0)
+                    results.push({ type: "symbol", label: symbol.parent === "" ? symbol.name : symbol.parent + "." + symbol.name,
+                                   description: symbol.kind + " · " + qsTr("line") + " " + symbol.line,
+                                   line: symbol.line, column: symbol.column, score: score })
+            }
+        } else if (mode === "workspaceSymbols") {
+            const symbols = backend.workspaceSymbols(query, 80)
+            for (let i = 0; i < symbols.length; ++i) {
+                const symbol = symbols[i]
+                results.push({ type: "symbol", label: symbol.label, description: symbol.kind + " · " + symbol.description,
+                               path: symbol.path, line: symbol.line, column: symbol.column, score: symbol.score })
+            }
+        }
+        paletteResults = results
+        paletteList.currentIndex = results.length > 0 ? 0 : -1
+    }
+
+    function runPaletteCommand(key) {
+        switch (key) {
+        case "toggleSidebar": sidebarOpen = !sidebarOpen; break
+        case "toggleSplit": backend.toggleSplit(); break
+        case "swapSplit": backend.swapSplit(); break
+        case "zoomIn": editorFontSize = Math.min(30, editorFontSize + 1); break
+        case "zoomOut": editorFontSize = Math.max(10, editorFontSize - 1); break
+        case "zoomReset": editorFontSize = 14; break
+        case "goToFile": Qt.callLater(function() { showPalette("") }); return
+        case "goToLine": Qt.callLater(function() { showPalette(":") }); return
+        case "goToSymbol": Qt.callLater(function() { showPalette("@") }); return
+        case "goToWorkspaceSymbol": Qt.callLater(function() { showPalette("#") }); return
+        default: backend.command(key); break
+        }
+    }
+
+    function acceptPalette(index) {
+        if (index < 0 || index >= paletteResults.length)
+            return
+        const item = paletteResults[index]
+        if (item.type === "command") {
+            closePalette()
+            runPaletteCommand(item.key)
+        } else if (item.type === "file" || item.type === "symbol") {
+            backend.gotoLocation(item.path || "", item.line, item.column)
+            closePalette()
+        } else if (item.type === "line") {
+            backend.gotoLine(item.line, item.column)
+            closePalette()
+        }
     }
 
     function saveCursorState() {
@@ -452,8 +578,10 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl++"; onActivated: editorFontSize = Math.min(30, editorFontSize + 1) }
     Shortcut { sequence: "Ctrl+-"; onActivated: editorFontSize = Math.max(10, editorFontSize - 1) }
     Shortcut { sequence: "Ctrl+0"; onActivated: editorFontSize = 14 }
-    Shortcut { sequence: "Ctrl+P"; onActivated: showPalette() }
-    Shortcut { sequence: "Ctrl+Shift+P"; onActivated: showPalette() }
+    Shortcut { sequence: "Ctrl+P"; onActivated: showPalette("") }
+    Shortcut { sequence: "Ctrl+Shift+P"; onActivated: showPalette(">") }
+    Shortcut { sequence: "Ctrl+G"; onActivated: showPalette(":") }
+    Shortcut { sequence: "Ctrl+Shift+O"; onActivated: showPalette("@") }
     Shortcut { sequence: "Ctrl+B"; onActivated: sidebarOpen = !sidebarOpen }
     Shortcut { sequence: "Ctrl+\\"; onActivated: backend.toggleSplit() }
     Shortcut { sequence: "Ctrl+Shift+\\"; onActivated: backend.swapSplit() }
@@ -1211,35 +1339,86 @@ ApplicationWindow {
             spacing: 0
             TextField {
                 id: paletteField
+                objectName: "paletteField"
                 Layout.fillWidth: true
-                placeholderText: qsTr("Search commands…")
+                placeholderText: win.palettePlaceholder()
                 font.pixelSize: 16
-                onTextChanged: paletteList.currentIndex = 0
+                onTextChanged: refreshPalette()
+                Keys.onReturnPressed: acceptPalette(paletteList.currentIndex)
+                Keys.onEnterPressed: acceptPalette(paletteList.currentIndex)
+                Keys.onUpPressed: if (paletteList.currentIndex > 0) paletteList.currentIndex -= 1
+                Keys.onDownPressed: if (paletteList.currentIndex < paletteResults.length - 1) paletteList.currentIndex += 1
                 Keys.onEscapePressed: closePalette()
             }
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.colors.selection }
             ListView {
                 id: paletteList
+                objectName: "paletteList"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                model: win.paletteItems.filter(function(item) {
-                    return paletteField.text === "" || item.label.toLowerCase().indexOf(paletteField.text.toLowerCase()) >= 0
-                })
-                delegate: ItemDelegate {
+                model: win.paletteResults
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                delegate: Rectangle {
+                    id: paletteRow
+                    required property var modelData
+                    required property int index
                     width: paletteList.width
-                    text: modelData.label
-                    highlighted: ListView.isCurrentItem
-                    onClicked: {
-                        backend.command(modelData.key)
-                        closePalette()
+                    height: 42
+                    color: paletteList.currentIndex === index ? theme.colors.selection : "transparent"
+                    Label {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 14
+                        anchors.right: paletteDescription.left
+                        anchors.rightMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: modelData.label
+                        color: theme.foreground
+                        elide: Text.ElideMiddle
+                    }
+                    Label {
+                        id: paletteDescription
+                        anchors.right: paletteShortcut.left
+                        anchors.rightMargin: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(220, implicitWidth)
+                        text: modelData.description || ""
+                        color: theme.accent
+                        opacity: 0.85
+                        font.pixelSize: 12
+                        elide: Text.ElideLeft
+                        horizontalAlignment: Text.AlignRight
+                    }
+                    Label {
+                        id: paletteShortcut
+                        anchors.right: parent.right
+                        anchors.rightMargin: 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 86
+                        text: modelData.shortcut || ""
+                        color: theme.foreground
+                        opacity: 0.6
+                        font.pixelSize: 11
+                        font.family: "monospace"
+                        horizontalAlignment: Text.AlignRight
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: {
+                            paletteList.currentIndex = index
+                            acceptPalette(index)
+                        }
                     }
                 }
-                Keys.onReturnPressed: {
-                    if (currentItem) {
-                        backend.command(paletteList.model[paletteList.currentIndex].key)
-                        closePalette()
-                    }
-                }
+            }
+            Label {
+                visible: win.paletteResults.length === 0
+                Layout.alignment: Qt.AlignHCenter
+                Layout.bottomMargin: 18
+                text: qsTr("No matching results")
+                color: theme.foreground
+                opacity: 0.6
             }
         }
     }

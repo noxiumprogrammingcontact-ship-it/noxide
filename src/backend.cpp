@@ -129,9 +129,33 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     connect(m_explorer, &ProjectExplorer::entriesChanged, this, &Backend::refreshProject);
     connect(m_explorer, &ProjectExplorer::rootChanged, this, &Backend::refreshProject);
     connect(m_explorer, &ProjectExplorer::fileRenamed, this, &Backend::handleFileRenamed);
+    registerDefaultActions();
     refreshProject();
     appendUntitledDocument();
     m_currentIndex = 0;
+}
+
+void Backend::registerDefaultActions() {
+    m_actions.registerAction("new", tr("File: New File"), tr("File"), "Ctrl+N");
+    m_actions.registerAction("save", tr("File: Save"), tr("File"), "Ctrl+S");
+    m_actions.registerAction("toggleSidebar", tr("View: Toggle Sidebar"), tr("View"), "Ctrl+B");
+    m_actions.registerAction("toggleSplit", tr("View: Toggle Split Editor"), tr("View"), "Ctrl+\\");
+    m_actions.registerAction("swapSplit", tr("View: Swap Split Panes"), tr("View"), "Ctrl+Shift+\\");
+    m_actions.registerAction("zoomIn", tr("View: Increase Font Size"), tr("View"), "Ctrl+=");
+    m_actions.registerAction("zoomOut", tr("View: Decrease Font Size"), tr("View"), "Ctrl+-");
+    m_actions.registerAction("zoomReset", tr("View: Reset Font Size"), tr("View"), "Ctrl+0");
+    m_actions.registerAction("run", tr("Noxium: Run Current File"), tr("Noxium"), "Ctrl+R");
+    m_actions.registerAction("check", tr("Noxium: Check Current File"), tr("Noxium"), "");
+    m_actions.registerAction("test", tr("Noxium: Run Test Dashboard"), tr("Noxium"), "");
+    m_actions.registerAction("build", tr("Noxium: Build Native Binary"), tr("Noxium"), "Ctrl+Shift+B");
+    m_actions.registerAction("manifest", tr("Noxium: Validate Manifest"), tr("Noxium"), "");
+    m_actions.registerAction("undo", tr("Edit: Undo"), tr("Edit"), "Ctrl+Z");
+    m_actions.registerAction("redo", tr("Edit: Redo"), tr("Edit"), "Ctrl+Shift+Z");
+    m_actions.registerAction("goToFile", tr("Go: Go to File..."), tr("Go"), "Ctrl+P");
+    m_actions.registerAction("goToLine", tr("Go: Go to Line..."), tr("Go"), "Ctrl+G");
+    m_actions.registerAction("goToSymbol", tr("Go: Go to Symbol in Editor..."), tr("Go"), "Ctrl+Shift+O");
+    m_actions.registerAction("goToWorkspaceSymbol", tr("Go: Go to Symbol in Workspace..."), tr("Go"), "");
+    m_actions.registerAction("edit.toggleComment", tr("Edit: Toggle Line Comment"), tr("Edit"), "Ctrl+/");
 }
 
 int Backend::appendUntitledDocument() {
@@ -519,6 +543,31 @@ void Backend::setEditorText(const QString &text) {
         return;
     const ViewState before = viewState();
     if (document->setText(text))
+        emitViewChanges(before);
+}
+
+void Backend::toggleLineComment() {
+    Document *document = currentDocument();
+    if (!document)
+        return;
+    int selStart = document->selectionStart();
+    int selEnd = document->selectionEnd();
+    if (selStart == selEnd) {
+        const QString text = document->text();
+        const int position = document->cursorPosition();
+        int lineStart = position > 0 ? text.lastIndexOf('\n', position - 1) + 1 : 0;
+        int lineEnd = text.indexOf('\n', position);
+        if (lineEnd < 0)
+            lineEnd = text.size();
+        selStart = lineStart;
+        selEnd = lineEnd;
+    }
+    bool commented = false;
+    const QString updated = applyLineComment(document->text(), selStart, selEnd, &commented);
+    if (updated == document->text())
+        return;
+    const ViewState before = viewState();
+    if (document->setText(updated))
         emitViewChanges(before);
 }
 
@@ -1510,6 +1559,34 @@ void Backend::command(const QString &name) {
     else if (name == "redo") redo();
     else if (name == "run" || name == "check" || name == "test" || name == "build" || name == "manifest")
         runNoxium(name);
+    else if (name == "toggleSplit") toggleSplit();
+    else if (name == "swapSplit") swapSplit();
+    else if (name == "edit.toggleComment") toggleLineComment();
+}
+
+QVariantList Backend::actionInfos() const {
+    QVariantList result;
+    for (const ActionInfo &action : m_actions.actions()) {
+        QVariantMap map;
+        map.insert("key", action.key);
+        map.insert("label", action.label);
+        map.insert("category", action.category);
+        map.insert("shortcut", action.shortcut);
+        result.append(map);
+    }
+    return result;
+}
+
+void Backend::setActionKeybinding(const QString &id, const QString &sequence) {
+    m_actions.setKeybinding(id, sequence);
+}
+
+QString Backend::actionKeybinding(const QString &id) const {
+    return m_actions.keybindingFor(id);
+}
+
+bool Backend::handleActionKey(const QString &sequence) const {
+    return m_actions.handleKey(sequence);
 }
 
 void Backend::attachSyntaxHighlighter(QObject *document) {

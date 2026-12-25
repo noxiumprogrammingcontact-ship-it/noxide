@@ -1,5 +1,6 @@
 #pragma once
 
+#include "actions.h"
 #include "document.h"
 #include "projectexplorer.h"
 
@@ -88,12 +89,17 @@ public:
 
     Q_INVOKABLE void openFile(const QString &path);
     Q_INVOKABLE void setEditorText(const QString &text);
+    Q_INVOKABLE void toggleLineComment();
     Q_INVOKABLE void saveFile();
     Q_INVOKABLE bool saveFileAs(const QString &path);
     Q_INVOKABLE void newFile();
     Q_INVOKABLE void refreshProject();
     Q_INVOKABLE void runNoxium(const QString &action);
     Q_INVOKABLE void command(const QString &name);
+    Q_INVOKABLE QVariantList actionInfos() const;
+    Q_INVOKABLE void setActionKeybinding(const QString &id, const QString &sequence);
+    Q_INVOKABLE QString actionKeybinding(const QString &id) const;
+    Q_INVOKABLE bool handleActionKey(const QString &sequence) const;
     Q_INVOKABLE void closeFile(const QString &path);
     Q_INVOKABLE void closeDocument(int id);
     Q_INVOKABLE void activateDocument(int id);
@@ -205,6 +211,7 @@ private:
     bool saveDocument(Document &document);
 
     void setOutput(const QString &text);
+    void registerDefaultActions();
     void updateProjectRoot(const QString &path);
     void handleFileRenamed(const QString &oldPath, const QString &newPath);
     void finishProcess(int exitCode, QProcess::ExitStatus status);
@@ -220,6 +227,7 @@ private:
     QString m_projectRoot;
     QString m_stateDirectory;
     ProjectExplorer *m_explorer = nullptr;
+    ActionRegistry m_actions;
     QProcess *m_process = nullptr;
     QVector<QPointer<QSyntaxHighlighter>> m_highlighters;
 };

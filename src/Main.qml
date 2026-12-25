@@ -50,27 +50,6 @@ ApplicationWindow {
     property var replacePreviewRows: []
     property bool replacePreviewOpen: false
     property var paletteResults: []
-    property var paletteCommands: [
-        { key: "new", label: qsTr("File: New File"), category: qsTr("File"), shortcut: "Ctrl+N" },
-        { key: "save", label: qsTr("File: Save"), category: qsTr("File"), shortcut: "Ctrl+S" },
-        { key: "toggleSidebar", label: qsTr("View: Toggle Sidebar"), category: qsTr("View"), shortcut: "Ctrl+B" },
-        { key: "toggleSplit", label: qsTr("View: Toggle Split Editor"), category: qsTr("View"), shortcut: "Ctrl+\\" },
-        { key: "swapSplit", label: qsTr("View: Swap Split Panes"), category: qsTr("View"), shortcut: "Ctrl+Shift+\\" },
-        { key: "zoomIn", label: qsTr("View: Increase Font Size"), category: qsTr("View"), shortcut: "Ctrl+=" },
-        { key: "zoomOut", label: qsTr("View: Decrease Font Size"), category: qsTr("View"), shortcut: "Ctrl+-" },
-        { key: "zoomReset", label: qsTr("View: Reset Font Size"), category: qsTr("View"), shortcut: "Ctrl+0" },
-        { key: "run", label: qsTr("Noxium: Run Current File"), category: qsTr("Noxium"), shortcut: "Ctrl+R" },
-        { key: "check", label: qsTr("Noxium: Check Current File"), category: qsTr("Noxium"), shortcut: "" },
-        { key: "test", label: qsTr("Noxium: Run Test Dashboard"), category: qsTr("Noxium"), shortcut: "" },
-        { key: "build", label: qsTr("Noxium: Build Native Binary"), category: qsTr("Noxium"), shortcut: "Ctrl+Shift+B" },
-        { key: "manifest", label: qsTr("Noxium: Validate Manifest"), category: qsTr("Noxium"), shortcut: "" },
-        { key: "undo", label: qsTr("Edit: Undo"), category: qsTr("Edit"), shortcut: "Ctrl+Z" },
-        { key: "redo", label: qsTr("Edit: Redo"), category: qsTr("Edit"), shortcut: "Ctrl+Shift+Z" },
-        { key: "goToFile", label: qsTr("Go: Go to File…"), category: qsTr("Go"), shortcut: "Ctrl+P" },
-        { key: "goToLine", label: qsTr("Go: Go to Line…"), category: qsTr("Go"), shortcut: "Ctrl+G" },
-        { key: "goToSymbol", label: qsTr("Go: Go to Symbol in Editor…"), category: qsTr("Go"), shortcut: "Ctrl+Shift+O" },
-        { key: "goToWorkspaceSymbol", label: qsTr("Go: Go to Symbol in Workspace…"), category: qsTr("Go"), shortcut: "" }
-    ]
 
     function showPalette(prefix) {
         paletteOpen = true
@@ -117,8 +96,9 @@ ApplicationWindow {
         const query = (mode === "files") ? raw.trim() : raw.substring(1).trim()
         let results = []
         if (mode === "commands") {
-            for (let i = 0; i < paletteCommands.length; ++i) {
-                const command = paletteCommands[i]
+            const commands = backend.actionInfos()
+            for (let i = 0; i < commands.length; ++i) {
+                const command = commands[i]
                 const score = backend.fuzzyScore(query, command.label)
                 if (query === "" || score >= 0)
                     results.push({ type: "command", key: command.key, label: command.label,
@@ -167,8 +147,6 @@ ApplicationWindow {
     function runPaletteCommand(key) {
         switch (key) {
         case "toggleSidebar": sidebarOpen = !sidebarOpen; break
-        case "toggleSplit": backend.toggleSplit(); break
-        case "swapSplit": backend.swapSplit(); break
         case "zoomIn": editorFontSize = Math.min(30, editorFontSize + 1); break
         case "zoomOut": editorFontSize = Math.max(10, editorFontSize - 1); break
         case "zoomReset": editorFontSize = 14; break
@@ -697,6 +675,10 @@ ApplicationWindow {
             }
             if (event.key === Qt.Key_Y) {
                 backend.redo()
+                return true
+            }
+            if (event.key === Qt.Key_Slash) {
+                backend.toggleLineComment()
                 return true
             }
         }

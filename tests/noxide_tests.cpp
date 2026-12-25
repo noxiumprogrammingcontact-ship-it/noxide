@@ -606,6 +606,65 @@ private slots:
         QCOMPARE(ui.window->property("findBarOpen").toBool(), false);
     }
 
+    void backendToggleLineComment() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("main.nox");
+        QVERIFY(writeFile(path, "var x = 1\nshow_line(\"hi\")\n"));
+        Backend backend;
+        backend.openFile(path);
+        // Cursor on the second line, at its start.
+        backend.setCursorState(12, 12, 12);
+        QVERIFY(QMetaObject::invokeMethod(&backend, "toggleLineComment"));
+        QCOMPARE(backend.editorText(), QString("var x = 1\n// show_line(\"hi\")\n"));
+        QVERIFY(backend.dirty());
+        // Toggling again removes the comment.
+        QVERIFY(QMetaObject::invokeMethod(&backend, "toggleLineComment"));
+        QCOMPARE(backend.editorText(), QString("var x = 1\nshow_line(\"hi\")\n"));
+        // A line that already has a comment loses it.
+        backend.setEditorText("var x = 1\n// show_line(\"hi\")\n");
+        backend.setCursorState(12, 12, 12);
+        QVERIFY(QMetaObject::invokeMethod(&backend, "toggleLineComment"));
+        QCOMPARE(backend.editorText(), QString("var x = 1\nshow_line(\"hi\")\n"));
+    }
+
+    void actionRegistryCentralizesCommands() {
+        Backend backend;
+        const QVariantList infos = backend.actionInfos();
+        QVERIFY(infos.size() >= 20);
+        bool foundNew = false;
+        bool foundToggleComment = false;
+        bool foundUndo = false;
+        for (const QVariant &item : infos) {
+            const QVariantMap map = item.toMap();
+            if (map.value("key").toString() == "new") {
+                foundNew = true;
+                QCOMPARE(map.value("shortcut").toString(), QString("Ctrl+N"));
+            } else if (map.value("key").toString() == "edit.toggleComment") {
+                foundToggleComment = true;
+                QCOMPARE(map.value("shortcut").toString(), QString("Ctrl+/"));
+            } else if (map.value("key").toString() == "undo") {
+                foundUndo = true;
+                QCOMPARE(map.value("shortcut").toString(), QString("Ctrl+Z"));
+            }
+        }
+        QVERIFY(foundNew);
+        QVERIFY(foundToggleComment);
+        QVERIFY(foundUndo);
+        // Keybindings are editable.
+        QVERIFY(QMetaObject::invokeMethod(&backend, "setActionKeybinding", Q_ARG(QString, "new"), Q_ARG(QString, "Ctrl+Alt+N")));
+        QCOMPARE(backend.actionKeybinding("new"), QString("Ctrl+Alt+N"));
+        QVERIFY(backend.handleActionKey("Ctrl+Alt+N"));
+        QVERIFY(!backend.handleActionKey("Ctrl+N"));
+        // The command list reflects the new keybinding.
+        bool sawNew = false;
+        for (const QVariant &item : backend.actionInfos()) {
+            const QVariantMap map = item.toMap();
+            if (map.value("key").toString() == "new")
+                sawNew = map.value("shortcut").toString() == "Ctrl+Alt+N";
+        }
+        QVERIFY(sawNew);
+    }
+
     void documentsKeepIndependentTextAndDirtyState() {
         QTemporaryDir dir;
         const QString a = dir.filePath("a.nox");

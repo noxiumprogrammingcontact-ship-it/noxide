@@ -115,6 +115,22 @@ public:
     Q_INVOKABLE void toggleBreakpoint(int line);
     Q_INVOKABLE QVariantList breakpoints() const;
     Q_INVOKABLE void clearBreakpoints();
+
+    // Git
+    Q_INVOKABLE QVariantList gitStatus() const;
+    Q_INVOKABLE QString gitDiff(const QString &path = QString()) const;
+    Q_INVOKABLE bool gitStage(const QString &path);
+    Q_INVOKABLE bool gitUnstage(const QString &path);
+    Q_INVOKABLE bool gitCommit(const QString &message);
+    Q_INVOKABLE QStringList gitBranches() const;
+    Q_INVOKABLE bool gitCheckout(const QString &name);
+    Q_INVOKABLE bool gitStash(const QString &message = QString());
+    Q_INVOKABLE QString gitLog(int limit = 20) const;
+    Q_INVOKABLE QString gitCurrentBranch() const;
+
+    // Project/test workflow
+    Q_INVOKABLE QStringList testFiles() const;
+    Q_INVOKABLE void runTestFile(const QString &path);
     Q_INVOKABLE QVariantList actionInfos() const;
     Q_INVOKABLE void setActionKeybinding(const QString &id, const QString &sequence);
     Q_INVOKABLE QString actionKeybinding(const QString &id) const;

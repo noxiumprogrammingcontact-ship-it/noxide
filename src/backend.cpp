@@ -173,6 +173,9 @@ void Backend::registerDefaultActions() {
     m_actions.registerAction("task.run", tr("Tasks: Run Task..."), tr("Tasks"), "Ctrl+Shift+T");
     m_actions.registerAction("debug.toggleBreakpoint", tr("Debug: Toggle Breakpoint"), tr("Debug"), "F9");
     m_actions.registerAction("debug.clearBreakpoints", tr("Debug: Clear Breakpoints"), tr("Debug"), "");
+    m_actions.registerAction("git.status", tr("Git: Status"), tr("Git"), "");
+    m_actions.registerAction("git.diff", tr("Git: Diff Current File"), tr("Git"), "");
+    m_actions.registerAction("git.log", tr("Git: Log"), tr("Git"), "");
 }
 
 int Backend::appendUntitledDocument() {
@@ -1680,6 +1683,9 @@ void Backend::command(const QString &name) {
     else if (name == "lspHover") requestLspHover();
     else if (name == "peekDefinition") { requestLspHover(); requestLspDefinition(); }
     else if (name == "debug.clearBreakpoints") clearBreakpoints();
+    else if (name == "git.status") { QString out; const auto items = gitStatus(); for (const QVariant &v: items){ auto m=v.toMap(); out += m.value("status").toString()+" "+m.value("path").toString()+"\n"; } setOutput(out.isEmpty()?tr("No git changes"):out); }
+    else if (name == "git.diff") { setOutput(gitDiff(currentFile())); }
+    else if (name == "git.log") { setOutput(gitLog()); }
 }
 
 QVariantList Backend::actionInfos() const {
@@ -1861,6 +1867,25 @@ void Backend::renameSymbol(const QString &newName) {
     m_lsp->requestRename(doc->filePath(), line, col, newName.trimmed());
 }
 
+
+QStringList Backend::testFiles() const {
+    QStringList out;
+    const QString root = projectRoot();
+    if (root.isEmpty()) return out;
+    QDir dir(root + "/tests");
+    if (!dir.exists()) dir = QDir(root);
+    const QFileInfoList files = dir.entryInfoList(QStringList() << "test_*.nox", QDir::Files);
+    for (const QFileInfo &fi : files) out << fi.absoluteFilePath();
+    out.sort();
+    return out;
+}
+
+void Backend::runTestFile(const QString &path) {
+    if (path.isEmpty()) return;
+    if (m_terminal) m_terminal->start(QStringLiteral("noxium"), QStringList() << "run" << path, projectRoot());
+    setOutput(tr("Running test: %1").arg(path));
+}
+
 QVariantList Backend::tasks() const {
     QVariantList items;
     auto add = [&](const QString &name, const QString &command, const QString &detail) {
@@ -1916,6 +1941,104 @@ void Backend::clearBreakpoints() {
     if (!doc) return;
     m_breakpoints.remove(doc->filePath());
     emit breakpointsChanged();
+}
+
+
+static QString runGit(const QString &root, const QStringList &args) {
+    QProcess proc;
+    proc.setWorkingDirectory(root);
+    proc.start("git", args);
+    proc.waitForFinished(5000);
+    return QString::fromUtf8(proc.readAllStandardOutput()) + QString::fromUtf8(proc.readAllStandardError());
+}
+
+QVariantList Backend::gitStatus() const {
+    QVariantList items;
+    const QString root = projectRoot();
+    if (root.isEmpty()) return items;
+    const QString out = runGit(root, {"status", "--porcelain"});
+    const QStringList lines = out.split('\n', Qt::SkipEmptyParts);
+    for (const QString &line : lines) {
+        if (line.size() < 4) continue;
+        QVariantMap m;
+        m.insert("status", line.left(2).trimmed());
+        m.insert("path", line.mid(3).trimmed());
+        items.append(m);
+    }
+    return items;
+}
+
+QString Backend::gitDiff(const QString &path) const {
+    const QString root = projectRoot();
+    if (root.isEmpty()) return {};
+    QStringList args = {"diff", "--"};
+    if (!path.isEmpty()) args << path;
+    QString out = runGit(root, args);
+    if (out.trimmed().isEmpty()) {
+        QStringList staged = {"diff", "--cached", "--"};
+        if (!path.isEmpty()) staged << path;
+        out = runGit(root, staged);
+    }
+    return out;
+}
+
+bool Backend::gitStage(const QString &path) {
+    const QString root = projectRoot();
+    if (root.isEmpty()) return false;
+    runGit(root, {"add", "--", path});
+    return true;
+}
+
+bool Backend::gitUnstage(const QString &path) {
+    const QString root = projectRoot();
+    if (root.isEmpty()) return false;
+    runGit(root, {"reset", "HEAD", "--", path});
+    return true;
+}
+
+bool Backend::gitCommit(const QString &message) {
+    const QString root = projectRoot();
+    if (root.isEmpty() || message.trimmed().isEmpty()) return false;
+    const QString out = runGit(root, {"commit", "-m", message});
+    setOutput(out);
+    return !out.contains("nothing to commit");
+}
+
+QStringList Backend::gitBranches() const {
+    const QString root = projectRoot();
+    if (root.isEmpty()) return {};
+    const QString out = runGit(root, {"branch", "--format=%(refname:short)"});
+    return out.split('\n', Qt::SkipEmptyParts);
+}
+
+bool Backend::gitCheckout(const QString &name) {
+    const QString root = projectRoot();
+    if (root.isEmpty()) return false;
+    const QString out = runGit(root, {"checkout", name});
+    setOutput(out);
+    refreshProject();
+    return true;
+}
+
+bool Backend::gitStash(const QString &message) {
+    const QString root = projectRoot();
+    if (root.isEmpty()) return false;
+    QStringList args = {"stash", "push"};
+    if (!message.trimmed().isEmpty()) args << "-m" << message;
+    setOutput(runGit(root, args));
+    return true;
+}
+
+QString Backend::gitLog(int limit) const {
+    const QString root = projectRoot();
+    if (root.isEmpty()) return {};
+    return runGit(root, {"log", "--oneline", "-n", QString::number(limit)});
+}
+
+QString Backend::gitCurrentBranch() const {
+    const QString root = projectRoot();
+    if (root.isEmpty()) return {};
+    return runGit(root, {"branch", "--show-current"}).trimmed();
 }
 
 void Backend::runTask(const QString &name) {

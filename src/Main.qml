@@ -1871,6 +1871,13 @@ ApplicationWindow {
                             font.bold: true
                             MouseArea { anchors.fill: parent; onClicked: win.bottomPanel = "problems" }
                         }
+                        Label {
+                            objectName: "terminalTab"
+                            text: qsTr("TERMINAL")
+                            color: win.bottomPanel === "terminal" ? theme.accent : theme.foreground
+                            font.bold: true
+                            MouseArea { anchors.fill: parent; onClicked: win.bottomPanel = "terminal" }
+                        }
                         Item { Layout.fillWidth: true }
                     }
                     ScrollView {
@@ -1915,6 +1922,65 @@ ApplicationWindow {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 onClicked: backend.gotoLocation(modelData.file || "", (modelData.line || 0) + 1, (modelData.column || 0) + 1)
+                            }
+                        }
+                    }
+                    ColumnLayout {
+                        visible: win.bottomPanel === "terminal"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: 4
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            TextField {
+                                id: terminalInput
+                                objectName: "terminalInput"
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("Command (runs in shell)")
+                                font.family: "monospace"
+                                font.pixelSize: 11
+                                color: theme.foreground
+                                Keys.onReturnPressed: {
+                                    if (text.length > 0) {
+                                        backend.terminal.start("/bin/bash", ["-lc", text], backend.projectRoot)
+                                        text = ""
+                                    }
+                                }
+                            }
+                            ToolButton {
+                                text: qsTr("Run")
+                                font.pixelSize: 11
+                                onClicked: {
+                                    if (terminalInput.text.length > 0) {
+                                        backend.terminal.start("/bin/bash", ["-lc", terminalInput.text], backend.projectRoot)
+                                        terminalInput.text = ""
+                                    }
+                                }
+                            }
+                            ToolButton {
+                                text: qsTr("Stop")
+                                font.pixelSize: 11
+                                onClicked: backend.terminal.stop()
+                            }
+                            ToolButton {
+                                text: qsTr("Clear")
+                                font.pixelSize: 11
+                                onClicked: backend.terminal.clear()
+                            }
+                        }
+                        ScrollView {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            TextArea {
+                                objectName: "terminalOutput"
+                                readOnly: true
+                                text: backend.terminal.output
+                                color: theme.foreground
+                                font.family: "monospace"
+                                font.pixelSize: 11
+                                wrapMode: TextEdit.Wrap
+                                background: Rectangle { color: "transparent" }
                             }
                         }
                     }

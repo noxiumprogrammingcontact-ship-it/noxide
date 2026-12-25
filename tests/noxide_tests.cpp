@@ -719,6 +719,21 @@ private slots:
         backend.stopLsp();
     }
 
+    void tasksIncludeNoxiumActions() {
+        QTemporaryDir dir;
+        const QString file = dir.filePath("main.nox");
+        QVERIFY(writeFile(file, "owner main\nf\"main\" paras() { io.print(\"hi\") }\nmain()\n"));
+        Backend backend;
+        backend.openFile(file);
+        const QVariantList tasks = backend.tasks();
+        bool sawRun = false;
+        for (const QVariant &v : tasks) {
+            if (v.toMap().value("name").toString().contains("Noxium: Run")) sawRun = true;
+        }
+        QVERIFY(sawRun);
+        QVERIFY(backend.terminal() != nullptr);
+    }
+
     void lspFormatDocumentWorks() {
         if (QStandardPaths::findExecutable("noxium").isEmpty())
             QSKIP("noxium executable not found");

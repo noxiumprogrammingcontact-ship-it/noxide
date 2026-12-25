@@ -4,6 +4,7 @@
 #include "document.h"
 #include "lspclient.h"
 #include "projectexplorer.h"
+#include "terminal.h"
 
 #include <QHash>
 
@@ -53,6 +54,7 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList problems READ problems NOTIFY problemsChanged)
     Q_PROPERTY(QVariantList lspCompletions READ lspCompletions NOTIFY lspCompletionsChanged)
     Q_PROPERTY(QString lspHoverText READ lspHoverText NOTIFY lspHoverChanged)
+    Q_PROPERTY(QVariantList breakpoints READ breakpoints NOTIFY breakpointsChanged)
     Q_PROPERTY(bool wordWrap READ wordWrap WRITE setWordWrap NOTIFY wordWrapChanged)
     Q_PROPERTY(bool largeFileMode READ largeFileMode NOTIFY largeFileModeChanged)
     Q_PROPERTY(ProjectExplorer *explorer READ explorer CONSTANT)
@@ -97,6 +99,7 @@ public:
     bool largeFileMode() const { return m_largeFileMode; }
     Q_INVOKABLE void setWordWrap(bool enabled);
     ProjectExplorer *explorer() { return m_explorer; }
+    TerminalSession *terminal() const { return m_terminal; }
 
     Q_INVOKABLE void openFile(const QString &path);
     Q_INVOKABLE void setEditorText(const QString &text);
@@ -107,6 +110,11 @@ public:
     Q_INVOKABLE void refreshProject();
     Q_INVOKABLE void runNoxium(const QString &action);
     Q_INVOKABLE void command(const QString &name);
+    Q_INVOKABLE QVariantList tasks() const;
+    Q_INVOKABLE void runTask(const QString &name);
+    Q_INVOKABLE void toggleBreakpoint(int line);
+    Q_INVOKABLE QVariantList breakpoints() const;
+    Q_INVOKABLE void clearBreakpoints();
     Q_INVOKABLE QVariantList actionInfos() const;
     Q_INVOKABLE void setActionKeybinding(const QString &id, const QString &sequence);
     Q_INVOKABLE QString actionKeybinding(const QString &id) const;
@@ -208,6 +216,7 @@ signals:
     void lspCompletionsChanged();
     void lspHoverChanged();
     void definitionFound(const QString &file, int line, int column);
+    void breakpointsChanged();
 
 private:
     struct ViewState {
@@ -268,6 +277,8 @@ private:
     bool m_largeFileMode = false;
     QVariantList m_lspCompletions;
     QString m_lspHoverText;
+    TerminalSession *m_terminal = nullptr;
+    QHash<QString, QVariantList> m_breakpoints; // file -> list of line ints
     QProcess *m_process = nullptr;
     QVector<QPointer<QSyntaxHighlighter>> m_highlighters;
 };

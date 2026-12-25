@@ -136,6 +136,7 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     connect(m_explorer, &ProjectExplorer::entriesChanged, this, &Backend::refreshProject);
     connect(m_explorer, &ProjectExplorer::rootChanged, this, &Backend::refreshProject);
     connect(m_explorer, &ProjectExplorer::fileRenamed, this, &Backend::handleFileRenamed);
+    m_terminal = new TerminalSession(this);
     registerDefaultActions();
     refreshProject();
     appendUntitledDocument();
@@ -167,6 +168,10 @@ void Backend::registerDefaultActions() {
     m_actions.registerAction("formatDocument", tr("Edit: Format Document"), tr("Edit"), "Ctrl+Shift+I");
     m_actions.registerAction("lspDefinition", tr("Go: Go to Definition"), tr("Go"), "F12");
     m_actions.registerAction("lspHover", tr("Go: Hover Info"), tr("Go"), "Ctrl+K Ctrl+I");
+    m_actions.registerAction("terminal.toggle", tr("Terminal: Toggle Terminal"), tr("Terminal"), "Ctrl+`");
+    m_actions.registerAction("task.run", tr("Tasks: Run Task..."), tr("Tasks"), "Ctrl+Shift+T");
+    m_actions.registerAction("debug.toggleBreakpoint", tr("Debug: Toggle Breakpoint"), tr("Debug"), "F9");
+    m_actions.registerAction("debug.clearBreakpoints", tr("Debug: Clear Breakpoints"), tr("Debug"), "");
 }
 
 int Backend::appendUntitledDocument() {
@@ -1672,6 +1677,7 @@ void Backend::command(const QString &name) {
     else if (name == "formatDocument") formatDocument();
     else if (name == "lspDefinition") requestLspDefinition();
     else if (name == "lspHover") requestLspHover();
+    else if (name == "debug.clearBreakpoints") clearBreakpoints();
 }
 
 QVariantList Backend::actionInfos() const {
@@ -1851,6 +1857,79 @@ void Backend::renameSymbol(const QString &newName) {
     const int line = text.count('\n');
     const int col = text.size() - text.lastIndexOf('\n') - 1;
     m_lsp->requestRename(doc->filePath(), line, col, newName.trimmed());
+}
+
+QVariantList Backend::tasks() const {
+    QVariantList items;
+    auto add = [&](const QString &name, const QString &command, const QString &detail) {
+        QVariantMap m; m.insert("name", name); m.insert("command", command); m.insert("detail", detail); items.append(m);
+    };
+    // Noxium tasks
+    if (!currentFile().isEmpty() && currentFile().endsWith(".nox")) {
+        add("Noxium: Run", "noxium run " + currentFile(), "Run current file");
+        add("Noxium: Check", "noxium check " + currentFile(), "Check current file");
+        add("Noxium: Build", "noxium build " + currentFile() + " -o " + QFileInfo(currentFile()).completeBaseName(), "Build native binary");
+    }
+    const QString root = projectRoot();
+    if (!root.isEmpty()) {
+        if (QFileInfo::exists(root + "/nox.toml")) {
+            add("Noxium: Test", "noxium test " + root + "/tests", "Run project tests");
+            add("Noxium: Manifest", "noxium manifest " + root + "/nox.toml", "Validate manifest");
+        }
+        if (QFileInfo::exists(root + "/CMakeLists.txt")) {
+            add("CMake: Build", "cmake --build build", "Build CMake project");
+            add("CMake: Test", "ctest --test-dir build --output-on-failure", "Run CTest");
+        }
+        if (QFileInfo::exists(root + "/Makefile")) {
+            add("Make: Build", "make -C " + root, "Run make");
+            add("Make: Test", "make -C " + root + " test", "Run make test");
+        }
+    }
+    add("Shell", qEnvironmentVariable("SHELL", "/bin/bash"), "Open shell");
+    return items;
+}
+
+
+void Backend::toggleBreakpoint(int line) {
+    Document *doc = currentDocument();
+    if (!doc || doc->isUntitled()) return;
+    QVariantList list = m_breakpoints.value(doc->filePath());
+    QVariantList next;
+    bool removed = false;
+    for (const QVariant &v : list) { if (v.toInt() == line) { removed = true; continue; } next.append(v); }
+    if (!removed) next.append(line);
+    m_breakpoints.insert(doc->filePath(), next);
+    emit breakpointsChanged();
+}
+
+QVariantList Backend::breakpoints() const {
+    QVariantList out;
+    const Document *doc = currentDocument();
+    if (!doc) return out;
+    return m_breakpoints.value(doc->filePath());
+}
+
+void Backend::clearBreakpoints() {
+    Document *doc = currentDocument();
+    if (!doc) return;
+    m_breakpoints.remove(doc->filePath());
+    emit breakpointsChanged();
+}
+
+void Backend::runTask(const QString &name) {
+    const QVariantList list = tasks();
+    for (const QVariant &v : list) {
+        const QVariantMap m = v.toMap();
+        if (m.value("name").toString() == name) {
+            const QString cmd = m.value("command").toString();
+            if (m_terminal) {
+                m_terminal->start(QStringLiteral("/bin/bash"), QStringList() << "-lc" << cmd, projectRoot());
+            }
+            setOutput(tr("Running task: %1\n%2").arg(name, cmd));
+            return;
+        }
+    }
+    setOutput(tr("Task not found: %1").arg(name));
 }
 
 

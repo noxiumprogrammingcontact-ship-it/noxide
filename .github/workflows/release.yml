@@ -1,0 +1,21 @@
+name: Release
+on:
+  push:
+    tags:
+      - 'v*'
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: pacman -Syu --noconfirm --needed git
+      - uses: actions/checkout@v4
+      - name: Install deps
+        run: pacman -S --noconfirm --needed base-devel cmake dbus qt6-base qt6-declarative qt6-quickcontrols2 qt6-tools
+      - run: bin/build
+      - run: LANG=en_US.UTF-8 QT_QPA_PLATFORM=offscreen dbus-run-session -- bin/test

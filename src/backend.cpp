@@ -1714,6 +1714,7 @@ void Backend::startLsp() {
     });
     connect(m_lsp, &NoxiumLspClient::hoverReady, this, [this](const QString &text) {
         m_lspHoverText = text; emit lspHoverChanged();
+        if (!text.isEmpty()) setOutput(text);
     });
     connect(m_lsp, &NoxiumLspClient::definitionReady, this, [this](const QString &uri, int line, int character) {
         if (uri.isEmpty()) return;

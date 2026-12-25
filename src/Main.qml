@@ -746,6 +746,14 @@ ApplicationWindow {
                 return true
             }
         }
+        if (event.key === Qt.Key_F12) {
+            backend.requestLspDefinition()
+            return true
+        }
+        if ((event.modifiers & Qt.ControlModifier) !== 0 && (event.modifiers & Qt.ShiftModifier) !== 0 && event.key === Qt.Key_I) {
+            backend.formatDocument()
+            return true
+        }
         if ((event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) !== 0)
             return false
         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {

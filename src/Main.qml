@@ -1536,9 +1536,9 @@ ApplicationWindow {
                             text: {
                                 var count = editor.text.split("\n").length
                                 var bad = ({})
-                                var probs = backend.problems
+                                const probs = backend.problems
                                 for (let p = 0; p < probs.length; ++p) {
-                                    var pr = probs[p]
+                                    const pr = probs[p]
                                     if (pr.file === backend.currentFile) bad[(pr.line || 0) + 1] = true
                                 }
                                 var result = ""

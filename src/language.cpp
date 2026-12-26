@@ -26,7 +26,7 @@ QStringList noxiumKeywords() {
 }
 
 QStringList noxiumModules() {
-    return splitList("c all io text math memory time characters convert data net microservices services quantum sentinel forge nexus pulse vault cosmos vision neural genesis noxmap fs json");
+    return splitList("c all io text math memory time characters convert data net microservices services quantum sentinel forge nexus pulse vault cosmos vision neural genesis noxmap fs json env process");
 }
 
 QStringList noxiumBuiltins() {
@@ -37,7 +37,8 @@ QStringList noxiumBuiltins() {
         "to_whole_number to_number to_text number_to_text text_to_number random_number random_up_to current_time_text current_timestamp sleep_for_milliseconds "
         "is_letter is_digit is_space is_uppercase_letter is_lowercase_letter length_of append_to_list keys_of values_of has_key contains_item range_from_to "
         "make_json read_json text_to_json microservice service_route service_start service_info service_health quantum_workers quantum_range vault_set vault_get pulse_log pulse_metric "
-        "http_server http_start http_stop http_get http_post http_put http_delete http_json http_status safe_hash constant_time_equal safe_path change_to can_change_to type_of");
+        "http_server http_start http_stop http_get http_post http_put http_delete http_json http_status safe_hash constant_time_equal safe_path change_to can_change_to type_of "
+        "env_get env_set cwd args_list run_command get_environment_value");
 }
 
 static QStringList moduleMembers(const QString &module) {
@@ -50,6 +51,8 @@ static QStringList moduleMembers(const QString &module) {
     if (module == "data") return splitList("length_of append_to_list remove_key keys_of values_of has_key contains_item range_from_to make_json read_json text_to_json");
     if (module == "fs") return splitList("read read_text write write_text append append_text exists is_file size modified abs name");
     if (module == "json") return splitList("encode decode pretty read make parse");
+    if (module == "env") return splitList("get set cwd args");
+    if (module == "process") return splitList("run cwd args env_get env_set");
     if (module == "types") return splitList("change_to can_change_to type_of");
     if (module == "characters") return splitList("is_letter is_digit is_space is_uppercase_letter is_lowercase_letter");
     if (module == "net") return splitList("http_server http_start http_stop http_get http_post http_put http_delete http_json http_status");

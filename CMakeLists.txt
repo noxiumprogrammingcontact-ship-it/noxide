@@ -36,6 +36,5 @@ set_tests_properties(noxide_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscre
 include(GNUInstallDirs)
 install(TARGETS noxide RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES share/noxide.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-install(FILES share/noxide.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 install(FILES share/noxide.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps)
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/noxide)

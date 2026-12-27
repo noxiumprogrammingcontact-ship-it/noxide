@@ -1,27 +1,29 @@
 # Noxide
 
-Noxide is the official **Noxium-only** IDE, built with Qt 6 / QML.
+**The official IDE for Noxium.**
 
-It’s designed for `.nox` development with the Noxium toolchain (`noxium run/check/build/test/fmt/lsp`).
+Noxide is a focused, Noxium-only desktop IDE built with Qt 6 and QML. It’s designed to make writing `.nox` code fast, clear, and pleasant.
 
-## Features
+![Noxide screenshot](docs/screenshot.png)
 
-- Noxium-only project workflow (`.nox` files)
-- Editor with tabs, split view, autosave/recovery, session restore
-- Syntax highlighting (Noxium keywords/modules/builtins + string interpolation)
-- LSP integration via `noxium lsp` (diagnostics, hover, definition, rename, formatting, symbols)
-- Problems panel, output panel, integrated PTY terminal
-- Command palette / fuzzy file navigation / outline & breadcrumbs
-- Task runner + Noxium run/check/build/test actions
-- Git basics (status/diff/log/stage/commit helpers)
-- Plugin manifest loader (`~/.config/noxide/plugins`)
+## Highlights
+
+- **Noxium-only workflow** — built specifically for `.nox` projects
+- **Modern editor** — tabs, split view, autosave/recovery, session restore
+- **Noxium language support** — syntax highlighting, interpolation, module/builtin awareness
+- **LSP integration** — diagnostics, hover, definition, rename, formatting, symbols (`noxium lsp`)
+- **Productive tooling** — command palette, fuzzy file navigation, outline/breadcrumbs
+- **Built-in terminal** — PTY terminal panel for running commands
+- **Tasks & run actions** — Noxium run/check/build/test workflows
+- **Git basics** — status, diff, log, stage/commit helpers
+- **Problems panel** — LSP diagnostics in one place
 
 ## Requirements
 
-- Linux (Qt 6)
+- Linux with Qt 6
 - CMake + C++17 compiler
-- Qt 6 modules: Base, Declarative, QuickControls2, Tools
-- `noxium` installed and available on `PATH`
+- Qt 6: Base, Declarative, QuickControls2, Tools
+- [`noxium`](https://github.com/noxiumprogrammingcontact-ship-it) on `PATH` (for run/check/LSP)
 
 ## Build
 
@@ -48,10 +50,10 @@ QT_QPA_PLATFORM=offscreen ./build/noxide_tests
 /usr/lib/qt6/bin/qmllint --unqualified disable src/Main.qml
 ```
 
-## Noxium
+## Project status
 
-Noxide is intentionally Noxium-only. For the language/toolchain, see the Noxium project.
+Noxide is an actively developed v0.1 IDE baseline focused on Noxium. See `CHANGELOG.md` and `ROADMAP.md`.
 
 ## License
 
-MIT (see `LICENSE`).
+MIT — see [`LICENSE`](LICENSE).

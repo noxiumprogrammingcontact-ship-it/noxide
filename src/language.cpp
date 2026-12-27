@@ -26,7 +26,7 @@ QStringList noxiumKeywords() {
 }
 
 QStringList noxiumModules() {
-    return splitList("c all io text math memory time characters convert data net microservices services quantum sentinel forge nexus pulse vault cosmos vision neural genesis noxmap fs json env process");
+    return splitList("c all io text math memory time characters convert data net microservices services quantum sentinel forge nexus pulse vault cosmos vision neural genesis noxmap fs json env process path");
 }
 
 QStringList noxiumBuiltins() {

@@ -38,7 +38,7 @@ QStringList noxiumBuiltins() {
         "is_letter is_digit is_space is_uppercase_letter is_lowercase_letter length_of append_to_list keys_of values_of has_key contains_item range_from_to "
         "make_json read_json text_to_json microservice service_route service_start service_info service_health quantum_workers quantum_range vault_set vault_get pulse_log pulse_metric "
         "http_server http_start http_stop http_get http_post http_put http_delete http_json http_status safe_hash constant_time_equal safe_path change_to can_change_to type_of "
-        "env_get env_set cwd args_list run_command get_environment_value assert panic len typeof str int float");
+        "env_get env_set cwd args_list run_command get_environment_value assert panic len typeof str int float starts_with ends_with contains upper lower trim split join replace push pop keys values size count now exists");
 }
 
 static QStringList moduleMembers(const QString &module) {

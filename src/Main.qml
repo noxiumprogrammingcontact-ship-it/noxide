@@ -716,6 +716,62 @@ ApplicationWindow {
         return true
     }
 
+    function currentLineBounds() {
+        const text = editor.text || ""
+        const pos = editor.cursorPosition
+        let start = text.lastIndexOf("\n", Math.max(0, pos - 1))
+        start = start < 0 ? 0 : start + 1
+        let end = text.indexOf("\n", pos)
+        if (end < 0) end = text.length
+        return {start: start, end: end, text: text}
+    }
+    function deleteCurrentLine() {
+        const b = currentLineBounds()
+        const text = b.text
+        let start = b.start
+        let end = b.end
+        if (end < text.length) end += 1
+        else if (start > 0) start -= 1
+        const newText = text.slice(0, start) + text.slice(end)
+        editor.replace(0, text.length, newText)
+        editor.cursorPosition = Math.min(start, newText.length)
+    }
+    function duplicateCurrentLine() {
+        const b = currentLineBounds()
+        const line = b.text.slice(b.start, b.end)
+        const insert = "\n" + line
+        editor.insert(b.end, insert)
+        editor.cursorPosition = b.end + 1 + line.length
+    }
+    function moveCurrentLine(delta) {
+        const b = currentLineBounds()
+        const text = b.text
+        const line = text.slice(b.start, b.end)
+        let start = b.start
+        let end = b.end
+        let before = text.slice(0, start)
+        let after = text.slice(end)
+        if (delta < 0) {
+            if (start === 0) return
+            const prevStart = before.lastIndexOf("\n", start - 2)
+            const pStart = prevStart < 0 ? 0 : prevStart + 1
+            const prevLine = text.slice(pStart, start - 1)
+            const newText = text.slice(0, pStart) + line + "\n" + prevLine + after
+            editor.replace(0, text.length, newText)
+            editor.cursorPosition = pStart + (editor.cursorPosition - start)
+        } else {
+            if (end >= text.length) return
+            let nextEnd = after.indexOf("\n", 1)
+            let nextLine = ""
+            if (nextEnd < 0) { nextLine = after.slice(1); nextEnd = after.length }
+            else { nextLine = after.slice(1, nextEnd) }
+            const newText = before + nextLine + "\n" + line + after.slice(nextEnd < after.length ? nextEnd : after.length)
+            editor.replace(0, text.length, newText)
+            const nextStart = start + nextLine.length + 1
+            editor.cursorPosition = nextStart + (editor.cursorPosition - start)
+        }
+    }
+
     function handleEditorKey(event) {
         // Undo/redo live in the document model rather than in TextArea's
         // QTextDocument, so handle them before TextArea eats the key itself.
@@ -735,12 +791,22 @@ ApplicationWindow {
                 backend.toggleLineComment()
                 return true
             }
+            if ((event.modifiers & Qt.ShiftModifier) !== 0 && event.key === Qt.Key_D) {
+                duplicateCurrentLine()
+                return true
+            }
+            if ((event.modifiers & Qt.ShiftModifier) !== 0 && event.key === Qt.Key_K) {
+                deleteCurrentLine()
+                return true
+            }
             if (event.key === Qt.Key_D) {
                 selectNextOccurrence()
                 return true
             }
         }
         if ((event.modifiers & Qt.AltModifier) !== 0 && (event.modifiers & Qt.ControlModifier) === 0) {
+            if (event.key === Qt.Key_Up) { moveCurrentLine(-1); return true }
+            if (event.key === Qt.Key_Down) { moveCurrentLine(1); return true }
             if (event.key === Qt.Key_Z) {
                 backend.command("toggleWordWrap")
                 return true
@@ -1480,6 +1546,11 @@ ApplicationWindow {
                             onClicked: win.replaceAllInFileAction()
                         }
                         Item { Layout.fillWidth: true }
+                        Label {
+                            text: "Noxium  UTF-8  LF  Spaces:4  Ln " + (editor.text.substring(0, editor.cursorPosition).split("\n").length) + ", Col " + ((editor.cursorPosition - editor.text.lastIndexOf("\n", Math.max(0, editor.cursorPosition-1)) ))
+                            color: theme.colors.comment || theme.foreground
+                            font.pixelSize: 11
+                        }
                     }
                 }
             }

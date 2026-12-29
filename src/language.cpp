@@ -26,7 +26,7 @@ QStringList noxiumKeywords() {
 }
 
 QStringList noxiumModules() {
-    return splitList("c all io text math memory time characters convert data net microservices services quantum sentinel forge nexus pulse vault cosmos vision neural genesis noxmap fs json env process path");
+    return splitList("c all io text math memory time characters convert data net microservices services quantum sentinel forge nexus pulse vault cosmos vision neural genesis noxmap noxchart fs json env process path");
 }
 
 QStringList noxiumBuiltins() {
@@ -57,6 +57,7 @@ static QStringList moduleMembers(const QString &module) {
     if (module == "characters") return splitList("is_letter is_digit is_space is_uppercase_letter is_lowercase_letter");
     if (module == "net") return splitList("http_server http_start http_stop http_get http_post http_put http_delete http_json http_status");
     if (module == "microservices" || module == "services") return splitList("microservice service_route service_start service_info service_health");
+    if (module == "noxchart" || module == "chart" || module == "charts" || module == "datachart") return splitList("load_csv save_csv count_rows keep_rows_where sort_rows_by first_rows last_rows pick_columns column_values sum_column average_column group_sum make_bar_chart make_line_chart make_pie_chart make_scatter_chart");
     if (module == "quantum") return splitList("quantum_workers quantum_range");
     if (module == "vault") return splitList("vault_set vault_get");
     if (module == "pulse") return splitList("pulse_log pulse_metric");

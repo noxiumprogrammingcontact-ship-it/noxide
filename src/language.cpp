@@ -50,13 +50,13 @@ static QStringList moduleMembers(const QString &module) {
     if (module == "time") return splitList("current_time_text current_timestamp sleep_for_milliseconds");
     if (module == "data") return splitList("length_of append_to_list remove_key keys_of values_of has_key contains_item range_from_to make_json read_json text_to_json");
     if (module == "fs") return splitList("read read_text write write_text append append_text exists is_file is_dir mkdir remove delete list_dir read_dir size modified abs name");
-    if (module == "json") return splitList("encode decode pretty read make parse");
+    if (module == "json") return splitList("encode decode pretty read make parse text body reply json_text json_read json_body json_reply");
     if (module == "env") return splitList("get set cwd args");
     if (module == "process") return splitList("run cwd args env_get env_set");
     if (module == "types") return splitList("change_to can_change_to type_of");
     if (module == "characters") return splitList("is_letter is_digit is_space is_uppercase_letter is_lowercase_letter");
     if (module == "net") return splitList("http_server http_start http_stop http_get http_post http_put http_delete http_json http_status");
-    if (module == "microservices" || module == "services") return splitList("microservice service_route service_start service_info service_health");
+    if (module == "microservices" || module == "services" || module == "rest" || module == "api") return splitList("microservice service_route service_start service_info service_health make route start info health make_service start_service service_get service_post service_put service_delete make_api start_api stop_api api_get api_post api_put api_delete add_get_route add_post_route add_put_route add_delete_route get post put delete");
     if (module == "noxchart" || module == "chart" || module == "charts" || module == "datachart") return splitList("load_csv save_csv count_rows keep_rows_where sort_rows_by first_rows last_rows pick_columns column_values sum_column average_column group_sum make_bar_chart make_line_chart make_pie_chart make_scatter_chart");
     if (module == "quantum") return splitList("quantum_workers quantum_range");
     if (module == "vault") return splitList("vault_set vault_get");

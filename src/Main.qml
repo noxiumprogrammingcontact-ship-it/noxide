@@ -2340,4 +2340,55 @@ ApplicationWindow {
             }
         }
     }
+
+    property string updateVersion: ""
+    property string updateUrl: ""
+
+    Dialog {
+        id: updateDialog
+        modal: true
+        title: qsTr("Update available")
+        anchors.centerIn: parent
+        width: Math.min(520, win.width - 80)
+        standardButtons: Dialog.No | Dialog.Yes
+        onAccepted: {
+            if (win.updateUrl.length > 0)
+                Qt.openUrlExternally(win.updateUrl)
+        }
+        contentItem: ColumnLayout {
+            spacing: 10
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: theme.foreground
+                text: qsTr("A new version of Noxide is available (%1).\n\nCurrent version: %2\n\nDo you want to download the update now?")
+                    .arg(win.updateVersion)
+                    .arg(Backend.appVersion)
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: theme.accent
+                text: win.updateUrl
+            }
+        }
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.accent
+            radius: 10
+        }
+    }
+
+    Connections {
+        target: Backend
+        function onUpdateAvailable(latestVersion, downloadUrl) {
+            win.updateVersion = latestVersion
+            win.updateUrl = downloadUrl
+            updateDialog.open()
+        }
+    }
+
+    Component.onCompleted: {
+        Backend.checkForUpdates()
+    }
 }

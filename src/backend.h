@@ -101,6 +101,7 @@ public:
     bool wordWrap() const { return m_wordWrap; }
     bool largeFileMode() const { return m_largeFileMode; }
     Q_INVOKABLE void setWordWrap(bool enabled);
+    Q_INVOKABLE void checkForUpdates();
     ProjectExplorer *explorer() { return m_explorer; }
     TerminalSession *terminal() const { return m_terminal; }
     PluginManager *plugins() const { return m_plugins; }
@@ -215,6 +216,8 @@ public:
     Q_INVOKABLE QString lspHoverText() const { return m_lspHoverText; }
 
 signals:
+    void updateAvailable(const QString &latestVersion, const QString &downloadUrl);
+    void updateCheckFinished(bool updateFound, const QString &message);
     void currentFileChanged();
     void editorTextChanged();
     void projectFilesChanged();

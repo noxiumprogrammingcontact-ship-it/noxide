@@ -1,6 +1,13 @@
 #include "backend.h"
 
 #include <QDir>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QDesktopServices>
+#include <QUrl>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -76,7 +83,7 @@ protected:
             }
         };
         paint(QRegularExpression(R"(\b(?:owner|import|use|bring|struct|function|f|fn|fnc|paras|params|takes|return|returns|gives|type|except|none|if|else|elif|otherwise|for|each|in|while|run|var|let|set|to|attempt|try|handle|catch|rescue|throw|fail|const|types|break|continue|and|or|not|is|yes|no|nothing|define|problem|means|fix|end)\b)"), keyword);
-        paint(QRegularExpression(R"(\b(?:c|all|io|text|math|memory|time|characters|convert|data|noxmap|noxchart|chart|charts|datachart|map|fs|json|env|process|path|net|microservices|services|quantum|sentinel|forge|nexus|pulse|vault|cosmos|vision|neural|genesis|printf|print|println|show|say|ask|print|show_text|read_line|read_text_file|write_text_file|append_text_file|file_exists|format_text|length_of_text|join_text|split_text|trim_text|find_text|replace_text|make_uppercase|make_lowercase|text_contains|square_root_of|power_of|absolute_value|round_down|round_up|smallest_of|largest_of|to_whole_number|to_number|to_text|number_to_text|text_to_number|random_number|random_up_to|current_time_text|current_timestamp|sleep_for_milliseconds|is_letter|is_digit|is_space|length_of|append_to_list|remove_key|map_make|map_get|map_set|map_delete|map_has|map_keys|map_values|map_len|map_merge|keys_of|values_of|has_key|contains_item|range_from_to|make_json|read_json|text_to_json|microservice|service_route|service_start|service_info|service_health|quantum_workers|quantum_range|vault_set|vault_get|pulse_log|pulse_metric|http_server|http_start|http_stop|http_get|http_post|http_put|http_delete|http_json|http_status|safe_hash|constant_time_equal|safe_path|change_to|can_change_to|type_of|env_get|env_set|cwd|args_list|run_command|get_environment_value|assert|panic|len|typeof|str|int|float|starts_with|ends_with|contains|upper|lower|trim|split|join|replace|push|pop|keys|values|size|count|now|exists|exit|is_dir|mkdir|remove|delete|list_dir|read_dir|path_join|path_dir|path_base|path_ext|load_csv|save_csv|count_rows|keep_rows_where|sort_rows_by|first_rows|last_rows|pick_columns|column_values|sum_column|average_column|group_sum|make_bar_chart|make_line_chart|make_pie_chart|make_scatter_chart)\b)"), builtin);
+        paint(QRegularExpression(R"(\b(?:c|all|io|text|math|memory|time|characters|convert|data|noxmap|noxchart|chart|charts|datachart|map|fs|json|env|process|path|net|microservices|services|quantum|sentinel|forge|nexus|pulse|vault|cosmos|vision|neural|genesis|printf|print|println|show|say|ask|print|show_text|read_line|read_text_file|write_text_file|append_text_file|file_exists|format_text|length_of_text|join_text|split_text|trim_text|find_text|replace_text|make_uppercase|make_lowercase|text_contains|square_root_of|power_of|absolute_value|round_down|round_up|smallest_of|largest_of|to_whole_number|to_number|to_text|number_to_text|text_to_number|random_number|random_up_to|current_time_text|current_timestamp|sleep_for_milliseconds|is_letter|is_digit|is_space|length_of|append_to_list|remove_key|map_make|map_get|map_set|map_delete|map_has|map_keys|map_values|map_len|map_merge|keys_of|values_of|has_key|contains_item|range_from_to|make_json|read_json|text_to_json|microservice|service_route|service_start|service_info|service_health|quantum_workers|quantum_range|vault_set|vault_get|pulse_log|pulse_metric|http_server|http_start|http_stop|http_get|http_post|http_put|http_delete|http_json|http_status|safe_hash|constant_time_equal|safe_path|change_to|can_change_to|type_of|env_get|env_set|cwd|args_list|run_command|get_environment_value|assert|panic|len|typeof|str|int|float|starts_with|ends_with|contains|upper|lower|trim|split|join|replace|push|pop|keys|values|size|count|now|exists|exit|is_dir|mkdir|remove|delete|list_dir|read_dir|path_join|path_dir|path_base|path_ext|load_csv|save_csv|count_rows|keep_rows_where|sort_rows_by|first_rows|last_rows|pick_columns|column_values|sum_column|average_column|group_sum|make_bar_chart|make_line_chart|make_pie_chart|make_scatter_chart|json_text|json_read|json_body|json_reply|make_api|start_api|stop_api|api_get|api_post|api_put|api_delete|add_get_route|add_post_route|make_service|start_service|service_get|service_post|service_put|service_delete)\b)"), builtin);
         paint(QRegularExpression(R"(\b(?:[0-9]+(?:\.[0-9]+)?)\b)"), number);
         paint(QRegularExpression(R"(\b(?:int|str|string|text|bool|boolean|float|number|list|array|map|object|dict|any|nil|none|true|false|yes|no|True|False|None)\b)"), type);
         paint(QRegularExpression(R"(\b[A-Z][A-Za-z0-9_]*\b)"), type);
@@ -2116,4 +2123,37 @@ void Backend::attachSyntaxHighlighter(QObject *document) {
     auto *highlighter = new NoxiumHighlighter(quickDocument->textDocument());
     highlighter->rehighlight();
     m_highlighters.append(highlighter);
+}
+
+void Backend::checkForUpdates() {
+    auto *nam = new QNetworkAccessManager(this);
+    QNetworkRequest req(QUrl(QStringLiteral("https://api.github.com/repos/noxiumprogrammingcontact-ship-it/noxide/releases/latest")));
+    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Noxide/0.1.0"));
+    req.setRawHeader("Accept", "application/vnd.github+json");
+    QNetworkReply *reply = nam->get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, nam, reply]() {
+        reply->deleteLater();
+        nam->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            emit updateCheckFinished(false, QStringLiteral("Could not check for updates: %1").arg(reply->errorString()));
+            return;
+        }
+        const auto doc = QJsonDocument::fromJson(reply->readAll());
+        const auto obj = doc.object();
+        const QString latest = obj.value(QStringLiteral("tag_name")).toString().trimmed();
+        const QString url = obj.value(QStringLiteral("html_url")).toString().trimmed();
+        const QString current = QStringLiteral("0.1.0");
+        const auto norm = [](QString v) { v = v.trimmed(); if (v.startsWith('v') || v.startsWith('V')) v = v.mid(1); return v; };
+        const QString latestN = norm(latest);
+        const QString currentN = norm(current);
+        if (latestN.isEmpty()) {
+            emit updateCheckFinished(false, QStringLiteral("No release information found."));
+            return;
+        }
+        if (latestN != currentN) {
+            emit updateAvailable(latest.isEmpty() ? latestN : latest, url.isEmpty() ? QStringLiteral("https://github.com/noxiumprogrammingcontact-ship-it/noxide/releases/latest") : url);
+        } else {
+            emit updateCheckFinished(false, QStringLiteral("Noxide is up to date (%1).").arg(current));
+        }
+    });
 }

@@ -26,7 +26,7 @@ QStringList noxiumKeywords() {
 }
 
 QStringList noxiumModules() {
-    return splitList("c all io text math memory time characters convert data net microservices services quantum sentinel forge nexus pulse vault cosmos vision neural genesis noxmap noxchart webforge fs json env process path");
+    return splitList("c all io text math memory time characters convert data net microservices services quantum sentinel forge nexus pulse vault cosmos vision neural genesis noxmap noxchart webforge domain fs json env process path");
 }
 
 QStringList noxiumBuiltins() {
@@ -59,6 +59,7 @@ static QStringList moduleMembers(const QString &module) {
     if (module == "microservices" || module == "services" || module == "rest" || module == "api") return splitList("microservice service_route service_start service_info service_health make route start info health make_service start_service service_get service_post service_put service_delete make_api start_api stop_api api_get api_post api_put api_delete add_get_route add_post_route add_put_route add_delete_route get post put delete");
     if (module == "noxchart" || module == "chart" || module == "charts" || module == "datachart") return splitList("load_csv save_csv count_rows keep_rows_where sort_rows_by first_rows last_rows pick_columns column_values sum_column average_column group_sum make_bar_chart make_line_chart make_pie_chart make_scatter_chart");
     if (module == "webforge" || module == "web" || module == "wf") return splitList("make_web_app web_page web_api_get web_api_post web_api_put web_api_delete start_web_app");
+    if (module == "domain") return splitList("use_domain web_link domain_info add_domain_host make_public_domain_config");
     if (module == "quantum") return splitList("quantum_workers quantum_range");
     if (module == "vault") return splitList("vault_set vault_get");
     if (module == "pulse") return splitList("pulse_log pulse_metric");
